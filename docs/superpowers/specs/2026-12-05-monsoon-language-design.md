@@ -217,10 +217,10 @@ to greet with name
 
 greet with "Asha"
 
-to add with a, b
+to plus with a, b
     give back a + b
 
-total = add with 3, 4
+total = plus with 3, 4
 ```
 
 - `to <word>` makes a new word; `with` lists what it needs, separated by commas.

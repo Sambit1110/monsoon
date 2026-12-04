@@ -257,7 +257,7 @@ Grammar decisions:
   - `repeat 3 times`, `repeat until g is s`, `for each n from 1 to 10`, `for each c in colours` → the four loop nodes.
   - `colours = list "red", "green"` → `ListLit` with 2 items; `empty = list` → 0 items.
   - `add "blue" to colours`, `remove "red" from colours`, `show item 1 of colours`, `show length of colours`, `show random item of colours`, `show random 1 to 10`, `show round x`.
-  - `to add with a, b\n    give back a + b\ntotal = add with 3, 4` → `Define{params:['a','b']}` then `Assign{value: CallExpr{name:'add', args: 2}}`.
+  - `to plus with a, b\n    give back a + b\ntotal = plus with 3, 4` → `Define{params:['a','b']}` then `Assign{value: CallExpr{name:'plus', args: 2}}`.
   - `greet` → `CallStmt{name:'greet', args: []}`; `name = ask "Name?"` → `Ask`; `ask "Press enter"` → `AskStmt`.
   - `wait 0.5 seconds`, `stop`.
   - Errors (exact message): `if` alone → P1; `repeat until` alone → P1b; `if yes\nshow 1` → P2 with ‹kw› `if`; `show 1\n    show 2` → P3; `otherwise` at top → P4; `repeat` → P5; `for each` → P6; `score =` → P7 with try `score = 0`; `list = 3` → P8 with `my_list`; `show )` → P9 with `)`; `ball = circle red` → P10 with `circle`; `if yes\n    to f\n        show 1` → P11.
@@ -283,7 +283,7 @@ Rules: `to` words are known everywhere (hoisted). A name is known at a use if it
   - `shw "hi"` → C1 `` `shw` isn't a Monsoon word. Did you mean `show`? `` with try `show "hi"`.
   - `blorp` → C1 no-suggestion form.
   - `show score\nscore = 1` → C2 with try `score = 0` on line 1.
-  - `to add with a, b\n    give back a + b\nshow add with 1` → C3 `` `add` needs 2 inputs (a, b), but got 1. ``.
+  - `to plus with a, b\n    give back a + b\nshow plus with 1` → C3 `` `plus` needs 2 inputs (a, b), but got 1. ``.
   - `give back 1` → C4. Two `to greet` → C5 naming the first line. `to greet\n    show 1\ngreet = 3` → C6.
   - Calling a word before its `to` line is fine: `greet\nto greet\n    show 1` checks without error.
   - Inside a `to` block, a top-level name assigned later is fine: `to f\n    show score\nscore = 1\nf`.
