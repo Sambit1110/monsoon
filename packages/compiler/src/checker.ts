@@ -136,6 +136,9 @@ class Checker {
         break
       }
       case 'CallStmt':
+        if (!this.words.has(s.name) && (scope.known.has(s.name) || scope.assigned.has(s.name))) {
+          fail(s.line, `\`${s.name}\` is a name, not a word you can run. To see what's in it, use \`show\`.`, `show ${s.name}`)
+        }
         this.call(s.name, s.args, s.line, scope, s.missingWith === true)
         break
       case 'GiveBack':

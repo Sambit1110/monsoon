@@ -5,7 +5,8 @@ import { assignedNames, type CheckedProgram } from '../checker.js'
 /**
  * Generates the body of a generator function `function* ($rt) { … }`.
  * Monsoon names become `v_<name>` and words become `f_<name>`, so no Monsoon
- * name can clash with a JavaScript keyword.
+ * name can clash with a JavaScript keyword. Any character outside a-z, 0-9 and _ is
+ * written as `$<hex>$`, so names like `area²` or `नाम` are always valid JavaScript.
  */
 export const jsBackend: Backend = {
   name: 'javascript',
@@ -14,8 +15,9 @@ export const jsBackend: Backend = {
   },
 }
 
-const v = (name: string) => `v_${name}`
-const f = (name: string) => `f_${name}`
+const safe = (name: string) => name.replace(/[^a-z0-9_]/gu, (c) => `\$${c.codePointAt(0)!.toString(16)}\$`)
+const v = (name: string) => `v_${safe(name)}`
+const f = (name: string) => `f_${safe(name)}`
 const str = (s: string) => JSON.stringify(s)
 const label = (e: Expr) => str(e.type === 'Name' ? e.name : 'the list')
 const TURN = "if ($rt.tick()) yield { kind: 'turn' };"

@@ -40,6 +40,16 @@ describe('check', () => {
     })
   })
 
+  test('a name on its own line is not a word you can run', () => {
+    const expected = {
+      line: 2,
+      message: "`score` is a name, not a word you can run. To see what's in it, use `show`.",
+      tryInstead: 'show score',
+    }
+    expect(errorOf('score = 5\nscore')).toEqual(expected)
+    expect(errorOf('score = 5\nscore 6')).toEqual(expected)
+  })
+
   test('C3 wrong number of inputs', () => {
     expect(errorOf('to plus with a, b\n    give back a + b\nshow plus with 1')).toEqual({
       line: 3,

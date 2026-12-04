@@ -58,6 +58,10 @@ describe('compile', () => {
     expect(runSource(src)).toEqual(['120'])
   })
 
+  test('names with any letters, marks or digits run', () => {
+    expect(runSource('side = 3\narea² = side * side\nshow area²\ny½ = 2\nshow y½\na⃝ = 1\nshow a⃝\nनाम = "आशा"\nshow नाम')).toEqual(['9', '2', '1', 'आशा'])
+  })
+
   test('names that are JavaScript keywords', () => {
     expect(runSource('class = 3\nshow class')).toEqual(['3'])
   })
