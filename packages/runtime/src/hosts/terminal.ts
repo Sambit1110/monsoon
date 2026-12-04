@@ -1,11 +1,12 @@
 import { createInterface, type Interface } from 'node:readline'
-import type { Host } from '../run.js'
+import { InputEnded, type Host } from '../run.js'
 
 /** Runs a program in a terminal: `show` prints a line, `ask` reads one. */
 export class TerminalHost implements Host {
   private lines: string[] = []
-  private waiting: ((line: string) => void) | null = null
+  private waiting: { resolve: (line: string) => void; reject: (e: Error) => void } | null = null
   private ended = false
+  private sleeps = new Map<ReturnType<typeof setTimeout>, () => void>()
   private reader: Interface
 
   constructor(
@@ -15,7 +16,7 @@ export class TerminalHost implements Host {
     this.reader = createInterface({ input, terminal: false })
     this.reader.on('line', (line) => {
       if (this.waiting) {
-        const resolve = this.waiting
+        const { resolve } = this.waiting
         this.waiting = null
         resolve(line)
       } else {
@@ -25,9 +26,9 @@ export class TerminalHost implements Host {
     this.reader.on('close', () => {
       this.ended = true
       if (this.waiting) {
-        const resolve = this.waiting
+        const { reject } = this.waiting
         this.waiting = null
-        resolve('')
+        reject(new InputEnded())
       }
     })
   }
@@ -40,17 +41,29 @@ export class TerminalHost implements Host {
     this.output.write(`${prompt} `)
     const next = this.lines.shift()
     if (next !== undefined) return Promise.resolve(next)
-    if (this.ended) return Promise.resolve('')
-    return new Promise((resolve) => {
-      this.waiting = resolve
+    if (this.ended) return Promise.reject(new InputEnded())
+    return new Promise((resolve, reject) => {
+      this.waiting = { resolve, reject }
     })
   }
 
   sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms))
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.sleeps.delete(timer)
+        resolve()
+      }, ms)
+      this.sleeps.set(timer, resolve)
+    })
   }
 
+  /** Stops reading input and ends any wait still running, so the process can exit. */
   close() {
     this.reader.close()
+    for (const [timer, resolve] of this.sleeps) {
+      clearTimeout(timer)
+      resolve()
+    }
+    this.sleeps.clear()
   }
 }

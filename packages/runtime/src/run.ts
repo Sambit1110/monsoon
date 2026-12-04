@@ -9,6 +9,13 @@ export interface Host {
   sleep(ms: number): Promise<void>
 }
 
+/** A host throws this from `ask` when there is no more input (the student pressed Ctrl+D, or a piped file ran out). The program stops quietly. */
+export class InputEnded extends Error {
+  constructor() {
+    super('input ended')
+  }
+}
+
 export type RunResult = { status: 'finished' } | { status: 'stopped' } | { status: 'error'; error: MonsoonError }
 
 export interface RunHandle {
@@ -55,11 +62,13 @@ export function run(js: string, host: Host, options: RuntimeOptions = {}): RunHa
           input = toAnswer(answer)
         } else {
           await Promise.race([host.sleep(request.kind === 'wait' ? request.ms : 0), stopSignal])
+          // Only a real sleep lets timers and Ctrl+C run, so only it starts a new time slice.
+          rt.turned()
         }
-        rt.turned()
       }
     } catch (e) {
       if (e === STOP) return { status: 'finished' }
+      if (e instanceof InputEnded) return { status: 'stopped' }
       if (e instanceof MonsoonRuntimeError) return { status: 'error', error: e.detail }
       if (e instanceof RangeError) return { status: 'error', error: { line: rt.currentLine, message: RUNAWAY } }
       return { status: 'error', error: { line: rt.currentLine, message: OUR_BUG } }
