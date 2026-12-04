@@ -24,7 +24,7 @@ const fail = (line: number, message: string, tryInstead?: string): never => {
 }
 
 /** Names assigned directly in these statements (not inside `to` blocks). */
-function assignedNames(body: Stmt[], into = new Set<string>()): Set<string> {
+export function assignedNames(body: Stmt[], into = new Set<string>()): Set<string> {
   for (const s of body) {
     switch (s.type) {
       case 'Assign':
