@@ -79,4 +79,25 @@ describe('tokenize', () => {
     const tokens = tokenize('show "नमस्ते 🌧️" # टिप्पणी')
     expect(tokens.filter((t) => t.kind === 'text')).toEqual([{ kind: 'text', value: 'नमस्ते 🌧️', line: 1 }])
   })
+
+  test('a note can hold anything, even symbols other languages use', () => {
+    for (const note of ['# passes if score > 50', '# done;', '# step 1:', '# check x {', '# x == 1', '# score += 1', '# list[0]', '# print(x)']) {
+      expect(kinds(`show 1 ${note}`), note).toEqual(['word', 'number', 'newline', 'eof'])
+    }
+  })
+
+  test('a byte order mark at the start of the file is ignored', () => {
+    expect(tokenize('\uFEFFshow "hi"')).toEqual(tokenize('show "hi"'))
+  })
+
+  test('non-breaking spaces pasted from a website work like spaces', () => {
+    expect(tokenize('if yes\n\u00A0\u00A0\u00A0\u00A0show\u00A0"hi"')).toEqual(tokenize('if yes\n    show "hi"'))
+  })
+
+  test('a hidden character is described, not shown', () => {
+    expect(errorOf('show\u200B1')).toEqual({
+      line: 1,
+      message: "This line has a hidden character that Monsoon doesn't use. It often comes from copying code from a website. Delete it, or type the line again.",
+    })
+  })
 })

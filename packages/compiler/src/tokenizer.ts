@@ -6,6 +6,8 @@ const SYMBOLS = new Set(['+', '-', '*', '/', '(', ')', ',', '='])
 const WORD_START = /[\p{L}]/u
 const WORD_PART = /[\p{L}\p{N}_\p{M}]/u
 const DIGIT = /[0-9]/
+// Characters you can't see: zero-width spaces, joiners, control characters.
+const HIDDEN = /[\p{Cf}\p{Cc}\p{Zl}\p{Zp}]/u
 
 const fail = (line: number, message: string, tryInstead?: string): never => {
   throw new CompileError(tryInstead === undefined ? { line, message } : { line, message, tryInstead })
@@ -19,7 +21,8 @@ interface Level {
 export function tokenize(source: string): Token[] {
   const tokens: Token[] = []
   const levels: Level[] = [{ width: 0, char: '' }]
-  const lines = source.split(/\r?\n/)
+  // Files saved with a byte order mark, and code pasted with non-breaking spaces, read like plain text.
+  const lines = source.replace(/^\uFEFF/, '').replace(/\p{Zs}/gu, ' ').split(/\r?\n/)
 
   lines.forEach((text, index) => {
     const line = index + 1
@@ -27,7 +30,7 @@ export function tokenize(source: string): Token[] {
     const rest = text.slice(indent.length)
     if (rest.trim() === '' || rest.startsWith('#')) return
 
-    const habit = findHabit(text, line)
+    const habit = findHabit(withoutNote(text), line)
     if (habit) throw new CompileError(habit)
 
     checkIndent(indent, line, levels, tokens)
@@ -42,6 +45,18 @@ export function tokenize(source: string): Token[] {
   }
   tokens.push({ kind: 'eof', value: '', line: last })
   return tokens
+}
+
+/** The line without its note, so a note can hold anything. */
+function withoutNote(text: string): string {
+  let quoted = false
+  let i = 0
+  for (const c of text) {
+    if (QUOTES.has(c)) quoted = !quoted
+    else if (c === '#' && !quoted) return text.slice(0, i)
+    i += c.length
+  }
+  return text
 }
 
 function checkIndent(indent: string, line: number, levels: Level[], tokens: Token[]) {
@@ -103,6 +118,9 @@ function tokenizeLine(text: string, line: number, tokens: Token[]) {
       tokens.push({ kind: 'symbol', value: c, line })
       i++
     } else {
+      if (HIDDEN.test(c)) {
+        fail(line, "This line has a hidden character that Monsoon doesn't use. It often comes from copying code from a website. Delete it, or type the line again.")
+      }
       fail(line, `Monsoon doesn't use the symbol \`${c}\`.`)
     }
   }
