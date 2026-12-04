@@ -1,5 +1,5 @@
 import { MonsoonRuntimeError } from './errors.js'
-import { MonsoonList, formatValue, type Value } from './values.js'
+import { MonsoonList, formatValue, tidyNumber, type Value } from './values.js'
 
 export interface RuntimeOptions {
   /** Source of randomness, 0 ≤ n < 1. Tests pass a fixed one. */
@@ -22,7 +22,9 @@ const fail = (line: number, message: string, tryInstead?: string): never => {
 const isNumber = (v: Any): v is number => typeof v === 'number'
 const isText = (v: Any): v is string => typeof v === 'string'
 const isList = (v: Any): v is MonsoonList => v instanceof MonsoonList
-const isWhole = (v: Any): v is number => isNumber(v) && Number.isInteger(v)
+/** The whole number a value shows as (so 3.0000000000000004 counts as 3), or null. */
+const whole = (v: Any): number | null => (isNumber(v) && Number.isInteger(tidyNumber(v)) ? tidyNumber(v) : null)
+const TOO_BIG = 'This number got too big for Monsoon to work with.'
 const plain = (s: string) => s.trim().toLowerCase()
 
 /** How a list is named in a message: its name in backticks, or "This list". */
@@ -31,6 +33,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 const quoted = (v: Value) => (isText(v) ? `"${v}"` : formatValue(v))
 
 function same(a: Any, b: Any): boolean {
+  if (isNumber(a) && isNumber(b)) return tidyNumber(a) === tidyNumber(b)
   if (isText(a) && isText(b)) return plain(a) === plain(b)
   if (isList(a) && isList(b)) return a.items.length === b.items.length && a.items.every((x, i) => same(x, b.items[i]))
   return a === b
@@ -52,8 +55,9 @@ export function createRuntime(show: (text: string) => void, options: RuntimeOpti
   }
   const compare = (cmp: string, a: Any, b: Any, line: number): [number, number] => {
     if (!isNumber(a) || !isNumber(b)) fail(line, `\`${cmp}\` only works with numbers.`)
-    return [a as number, b as number]
+    return [tidyNumber(a as number), tidyNumber(b as number)]
   }
+  const finite = (n: number, line: number): number => (Number.isFinite(n) ? n : fail(line, TOO_BIG))
   const needList = (op: string, v: Any, line: number, label?: string): MonsoonList => {
     if (!isList(v)) {
       const who = label && label !== 'the list' ? `\`${label}\`` : 'this'
@@ -76,22 +80,22 @@ export function createRuntime(show: (text: string) => void, options: RuntimeOpti
 
     add(a: Any, b: Any, line: number): Value {
       if (isList(a) || isList(b)) fail(line, "`+` can't join a list. To put something in a list, use `add`.")
-      if (isNumber(a) && isNumber(b)) return a + b
+      if (isNumber(a) && isNumber(b)) return finite(a + b, line)
       if (isText(a) || isText(b)) return formatValue(a as Value) + formatValue(b as Value)
       return fail(line, '`+` only works with numbers.')
     },
     sub(a: Any, b: Any, line: number) {
       const [x, y] = numbers('-', a, b, line)
-      return x - y
+      return finite(x - y, line)
     },
     mul(a: Any, b: Any, line: number) {
       const [x, y] = numbers('*', a, b, line)
-      return x * y
+      return finite(x * y, line)
     },
     div(a: Any, b: Any, line: number) {
       const [x, y] = numbers('/', a, b, line)
       if (y === 0) fail(line, "You can't divide by zero.")
-      return x / y
+      return finite(x / y, line)
     },
     neg(a: Any, line: number) {
       if (!isNumber(a)) fail(line, '`-` only works with numbers.')
@@ -129,10 +133,11 @@ export function createRuntime(show: (text: string) => void, options: RuntimeOpti
     list: (...items: Value[]) => new MonsoonList(items),
     item(list: Any, i: Any, line: number, label?: string): Value {
       const l = needList('item … of', list, line, label)
-      if (!isWhole(i) || i < 1 || i > l.items.length) {
-        fail(line, `${named(label)} has ${plural(l.items.length, 'item')}, so there is no item ${formatValue(i as Value)}.`)
+      const n = whole(i)
+      if (n === null || n < 1 || n > l.items.length) {
+        return fail(line, `${named(label)} has ${plural(l.items.length, 'item')}, so there is no item ${formatValue(i as Value)}.`)
       }
-      return l.items[(i as number) - 1]
+      return l.items[n - 1]
     },
     length(v: Any, line: number): number {
       if (isList(v)) return v.items.length
@@ -153,9 +158,11 @@ export function createRuntime(show: (text: string) => void, options: RuntimeOpti
     },
 
     random(a: Any, b: Any, line: number): number {
-      if (!isWhole(a) || !isWhole(b)) fail(line, '`random` needs two whole numbers, like `random 1 to 10`.')
-      const lo = Math.min(a as number, b as number)
-      const hi = Math.max(a as number, b as number)
+      const x = whole(a)
+      const y = whole(b)
+      if (x === null || y === null) return fail(line, '`random` needs two whole numbers, like `random 1 to 10`.')
+      const lo = Math.min(x, y)
+      const hi = Math.max(x, y)
       return lo + Math.floor(random() * (hi - lo + 1))
     },
     randomItem(list: Any, line: number, label?: string): Value {
@@ -169,13 +176,16 @@ export function createRuntime(show: (text: string) => void, options: RuntimeOpti
     },
 
     times(n: Any, line: number): number {
-      if (!isWhole(n) || n < 0) fail(line, '`repeat` needs a whole number of times, like `repeat 3 times`.')
-      return n as number
+      const count = whole(n)
+      if (count === null || count < 0) return fail(line, '`repeat` needs a whole number of times, like `repeat 3 times`.')
+      return count
     },
     *range(from: Any, to: Any, line: number): Generator<number> {
-      if (!isWhole(from) || !isWhole(to)) fail(line, '`for each … from` needs whole numbers, like `for each n from 1 to 10`.')
-      const step = (to as number) >= (from as number) ? 1 : -1
-      for (let n = from as number; step > 0 ? n <= (to as number) : n >= (to as number); n += step) yield n
+      const a = whole(from)
+      const b = whole(to)
+      if (a === null || b === null) return fail(line, '`for each … from` needs whole numbers, like `for each n from 1 to 10`.')
+      const step = b >= a ? 1 : -1
+      for (let n = a; step > 0 ? n <= b : n >= b; n += step) yield n
     },
 
     show(v: Value) {

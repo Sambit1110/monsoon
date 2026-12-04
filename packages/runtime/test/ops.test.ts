@@ -131,3 +131,28 @@ describe('show, ask, wait, values', () => {
     expect(rt.currentLine).toBe(12)
   })
 })
+
+describe('numbers that show the same are the same', () => {
+  test('comparisons use the number as it is shown', () => {
+    expect(rt.is(0.1 + 0.2, 0.3)).toBe(true)
+    expect(rt.isNot(0.1 + 0.2, 0.3)).toBe(false)
+    expect(rt.more(0.1 + 0.2, 0.3, 1)).toBe(false)
+    expect(rt.atMost(0.1 + 0.2, 0.3, 1)).toBe(true)
+    expect(rt.contains(rt.list(0.3), 0.1 + 0.2, 1)).toBe(true)
+  })
+  test('a number that shows as whole counts as whole', () => {
+    expect(rt.times((0.1 + 0.2) * 10, 1)).toBe(3)
+    expect(rt.item(rt.list('a', 'b', 'c'), (0.1 + 0.2) * 10, 1)).toBe('c')
+    expect([...rt.range(1, (0.1 + 0.2) * 10, 1)]).toEqual([1, 2, 3])
+  })
+})
+
+describe('numbers that get too big', () => {
+  const tooBig = { line: 4, message: 'This number got too big for Monsoon to work with.' }
+  test('maths that goes past the biggest number is an error, not Infinity', () => {
+    expect(errorOf(() => rt.mul(1e300, 1e300, 4))).toEqual(tooBig)
+    expect(errorOf(() => rt.add(1.7e308, 1.7e308, 4))).toEqual(tooBig)
+    expect(errorOf(() => rt.sub(-1.7e308, 1.7e308, 4))).toEqual(tooBig)
+    expect(errorOf(() => rt.div(1e300, 1e-300, 4))).toEqual(tooBig)
+  })
+})
