@@ -6,7 +6,8 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "test": "vitest run",
-    "build": "tsc -b packages/runtime packages/compiler packages/cli"
+    "build": "tsc -b packages/runtime packages/compiler packages/cli",
+    "setup": "npm run build && npm link -w monsoon-lang"
   },
   "devDependencies": {
     "@types/node": "^20.17.0",
