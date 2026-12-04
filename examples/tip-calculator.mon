@@ -1,0 +1,9 @@
+to percent_of with amount, percent
+    give back amount * percent / 100
+
+bill = ask "How much is the bill?"
+percent = ask "What tip percent?"
+tip = round (percent_of with bill, percent)
+
+show "Tip: " + tip
+show "Total: " + (bill + tip)

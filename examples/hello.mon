@@ -1,0 +1,5 @@
+# Your first Monsoon program
+show "Hello, world!"
+
+repeat 2 times
+    show "Keep going!"

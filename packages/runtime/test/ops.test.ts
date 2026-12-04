@@ -74,7 +74,10 @@ describe('lists', () => {
     rt.listRemove('A', l, 1, 'l')
     expect(l.items).toEqual(['b'])
     expect(rt.length(l, 1)).toBe(1)
-    expect(rt.length('नमस्ते', 1)).toBe(6)
+    // text length counts the letters a reader sees, not code points
+    expect(rt.length('नमस्ते', 1)).toBe(3)
+    expect(rt.length('🌧️', 1)).toBe(1)
+    expect(rt.length('Asha', 1)).toBe(4)
   })
 })
 

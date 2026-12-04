@@ -1,0 +1,23 @@
+{
+  "answers": [
+    "paper",
+    "rock",
+    "scissors"
+  ],
+  "transcript": [
+    "Choose one of:",
+    "- rock",
+    "- paper",
+    "- scissors",
+    "? rock, paper or scissors? → paper",
+    "I chose rock",
+    "You win this round!",
+    "? rock, paper or scissors? → rock",
+    "I chose rock",
+    "Draw!",
+    "? rock, paper or scissors? → scissors",
+    "I chose rock",
+    "I win this round!",
+    "You won 1 out of 3"
+  ]
+}

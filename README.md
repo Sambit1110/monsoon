@@ -15,3 +15,19 @@ repeat until guess is secret
 
 show "You got it!"
 ```
+
+## Try it
+
+You need [Node.js](https://nodejs.org) 20 or newer.
+
+```bash
+npm install
+npm run build
+node packages/cli/bin/monsoon.js run examples/guess-the-number.mon
+```
+
+More programs to try are in [`examples/`](examples). To find mistakes in a program without running it:
+
+```bash
+node packages/cli/bin/monsoon.js check examples/quiz.mon
+```

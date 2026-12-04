@@ -1,0 +1,16 @@
+{
+  "answers": [
+    "new delhi",
+    "8",
+    "Red"
+  ],
+  "transcript": [
+    "? What is the capital of India? → new delhi",
+    "Right!",
+    "? How many legs does a spider have? → 8",
+    "Right!",
+    "? What colour is the sky? → Red",
+    "The answer was Blue",
+    "You scored 2 out of 3"
+  ]
+}

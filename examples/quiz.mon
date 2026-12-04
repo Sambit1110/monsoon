@@ -1,0 +1,13 @@
+questions = list "What is the capital of India?", "How many legs does a spider have?", "What colour is the sky?"
+answers = list "New Delhi", 8, "Blue"
+score = 0
+
+for each i from 1 to length of questions
+    answer = ask item i of questions
+    if answer is item i of answers
+        show "Right!"
+        score = score + 1
+    otherwise
+        show "The answer was " + item i of answers
+
+show "You scored " + score + " out of " + length of questions

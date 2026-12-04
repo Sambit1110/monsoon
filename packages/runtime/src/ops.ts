@@ -37,6 +37,9 @@ function same(a: Any, b: Any): boolean {
 }
 
 /** The `$rt` object generated code talks to. */
+// Splits text into the letters a reader sees, so "नमस्ते" has 3 and "🌧️" has 1.
+const letters = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
 export function createRuntime(show: (text: string) => void, options: RuntimeOptions = {}) {
   const random = options.random ?? Math.random
   const sliceMs = options.sliceMs ?? 10
@@ -133,7 +136,7 @@ export function createRuntime(show: (text: string) => void, options: RuntimeOpti
     },
     length(v: Any, line: number): number {
       if (isList(v)) return v.items.length
-      if (isText(v)) return Array.from(v).length
+      if (isText(v)) return Array.from(letters.segment(v)).length
       return fail(line, '`length of` only works with text and lists.')
     },
     listAdd(v: Value, list: Any, line: number, label?: string) {

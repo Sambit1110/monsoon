@@ -1,0 +1,8 @@
+name = ask "What's your name?"
+show "Hello, " + name + "!"
+
+friends = list "Asha", "Ravi"
+add name to friends
+remove "Ravi" from friends
+show "My friends are:"
+show friends

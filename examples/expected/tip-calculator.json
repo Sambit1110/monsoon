@@ -1,0 +1,12 @@
+{
+  "answers": [
+    "840",
+    "10"
+  ],
+  "transcript": [
+    "? How much is the bill? → 840",
+    "? What tip percent? → 10",
+    "Tip: 84",
+    "Total: 924"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "answers": [
+    "5",
+    "1"
+  ],
+  "transcript": [
+    "? Guess my number → 5",
+    "Too high",
+    "? Guess again → 1",
+    "You got it!"
+  ]
+}
