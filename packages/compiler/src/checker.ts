@@ -12,6 +12,11 @@ export interface CheckedProgram extends Program {
   globals: Set<string>
 }
 
+// Words a suggestion may offer, by where the mistake is. Game words and colours are left out until they can be used.
+const STATEMENT_WORDS = ['show', 'ask', 'if', 'otherwise', 'repeat', 'for', 'add', 'remove', 'give', 'stop', 'wait', 'to']
+const VALUE_WORDS = ['ask', 'not', 'list', 'item', 'length', 'random', 'round', 'yes', 'no']
+type Place = 'statement' | 'value'
+
 interface Scope {
   known: Set<string>
   /** Every name assigned anywhere in this scope (to tell C2 from C1). */
@@ -139,7 +144,7 @@ class Checker {
         if (!this.words.has(s.name) && (scope.known.has(s.name) || scope.assigned.has(s.name))) {
           fail(s.line, `\`${s.name}\` is a name, not a word you can run. To see what's in it, use \`show\`.`, `show ${s.name}`)
         }
-        this.call(s.name, s.args, s.line, scope, s.missingWith === true)
+        this.call(s.name, s.args, s.line, scope, s.missingWith === true, 'statement')
         break
       case 'GiveBack':
         if (!scope.inWord) fail(s.line, '`give back` only works inside a `to` block.')
@@ -153,9 +158,9 @@ class Checker {
     }
   }
 
-  private call(name: string, args: Expr[], line: number, scope: Scope, missingWith = false) {
+  private call(name: string, args: Expr[], line: number, scope: Scope, missingWith = false, place: Place = 'value') {
     const word = this.words.get(name)
-    if (!word) return this.unknown(name, line, scope)
+    if (!word) return this.unknown(name, line, scope, place)
     if (missingWith) {
       fail(line, `To give \`${name}\` its inputs, use \`with\`.`, this.lineWith(line, name, `${name} with`))
     }
@@ -170,11 +175,15 @@ class Checker {
     for (const a of args) this.expr(a, scope)
   }
 
-  private unknown(name: string, line: number, scope: Scope): never {
+  private unknown(name: string, line: number, scope: Scope, place: Place): never {
     if (scope.assigned.has(name)) {
       return fail(line, `\`${name}\` doesn't have a value yet. Give it one first, like \`${name} = 0\`.`, `${name} = 0`)
     }
-    const suggestion = closestWord(name, [...KEYWORDS, ...this.words.keys(), ...scope.known])
+    const candidates =
+      place === 'statement' ? [...STATEMENT_WORDS, ...this.words.keys()] : [...VALUE_WORDS, ...this.words.keys(), ...scope.known]
+    let suggestion = closestWord(name, candidates)
+    // `prnt`, `pirnt`: they meant print, which is `show` in Monsoon
+    if (!suggestion && place === 'statement' && closestWord(name, ['print'])) suggestion = 'show'
     if (suggestion) {
       return fail(line, `\`${name}\` isn't a Monsoon word. Did you mean \`${suggestion}\`?`, this.lineWith(line, name, suggestion))
     }
@@ -202,7 +211,7 @@ class Checker {
           Object.assign(e, { type: 'CallExpr', args: [] })
           return
         }
-        if (!scope.known.has(e.name)) this.unknown(e.name, e.line, scope)
+        if (!scope.known.has(e.name)) this.unknown(e.name, e.line, scope, 'value')
         return
       case 'Binary':
       case 'Compare':

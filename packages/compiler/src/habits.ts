@@ -44,10 +44,14 @@ export function findHabit(line: string, lineNo: number): MonsoonError | null {
   const make = (message: string, tryInstead?: string): MonsoonError =>
     tryInstead === undefined ? { line: lineNo, message } : { line: lineNo, message, tryInstead }
 
-  // H1: print(...)
+  // H1: print(...) or print ...
   const print = /^\s*print\s*\((.*)\)\s*;?\s*$/.exec(line)
   if (/^\s*print\s*\(/.test(masked)) {
     return make('In Monsoon, use `show` to put text on the screen.', print ? `show ${print[1].trim()}` : undefined)
+  }
+  const bare = /^\s*print\s+(?!=)(.+?)\s*;?\s*$/.exec(line)
+  if (bare && /^\s*print\s+(?!=)/.test(masked)) {
+    return make('In Monsoon, use `show` to put text on the screen.', `show ${bare[1]}`)
   }
 
   // H5: list[0]

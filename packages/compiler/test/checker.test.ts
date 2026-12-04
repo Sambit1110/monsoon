@@ -28,6 +28,18 @@ describe('check', () => {
     expect(errorOf('shw "hi"')).toEqual({ line: 1, message: "`shw` isn't a Monsoon word. Did you mean `show`?", tryInstead: 'show "hi"' })
   })
 
+  test('suggestions only offer words that fit where the mistake is', () => {
+    // a statement never starts with a colour, and a value is never `or`
+    expect(errorOf('prnt "hi"')).toEqual({ line: 1, message: "`prnt` isn't a Monsoon word. Did you mean `show`?", tryInstead: 'show "hi"' })
+    expect(errorOf('show colr')).toEqual({ line: 1, message: "`colr` isn't a Monsoon word or a name you've made yet." })
+    expect(errorOf('colour = "red"\nshow colr')).toEqual({
+      line: 2,
+      message: "`colr` isn't a Monsoon word. Did you mean `colour`?",
+      tryInstead: 'show colour',
+    })
+    expect(errorOf('x = rondom')).toEqual({ line: 1, message: "`rondom` isn't a Monsoon word. Did you mean `random`?", tryInstead: 'x = random' })
+  })
+
   test('C1 without a suggestion', () => {
     expect(errorOf('blorp')).toEqual({ line: 1, message: "`blorp` isn't a Monsoon word or a name you've made yet." })
   })

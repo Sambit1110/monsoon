@@ -16,6 +16,15 @@ describe('findHabit', () => {
     })
   })
 
+  test('print without brackets is H1 too', () => {
+    expect(habit('print "hi"')).toEqual({
+      line: 7,
+      message: 'In Monsoon, use `show` to put text on the screen.',
+      tryInstead: 'show "hi"',
+    })
+    expect(habit('print = 5')).toBeNull()
+  })
+
   test('comparison symbols are H2', () => {
     expect(habit('if x > 5:')).toEqual({ line: 7, message: H2, tryInstead: 'if x is more than 5' })
     expect(habit('if x <= 5')).toEqual({ line: 7, message: H2, tryInstead: 'if x is at most 5' })
