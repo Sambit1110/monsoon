@@ -1,3 +1,4 @@
+import { findHabit } from './habits.js'
 import { CompileError, KEYWORDS, type Token } from './tokens.js'
 
 const QUOTES = new Set(['"', '“', '”'])
@@ -25,6 +26,9 @@ export function tokenize(source: string): Token[] {
     const indent = /^[ \t]*/.exec(text)![0]
     const rest = text.slice(indent.length)
     if (rest.trim() === '' || rest.startsWith('#')) return
+
+    const habit = findHabit(text, line)
+    if (habit) throw new CompileError(habit)
 
     checkIndent(indent, line, levels, tokens)
     tokenizeLine(rest, line, tokens)
