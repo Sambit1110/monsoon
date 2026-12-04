@@ -1,3 +1,6 @@
 export * from './errors.js'
 export * from './values.js'
 export * from './ops.js'
+export * from './run.js'
+export { ScriptedHost } from './hosts/scripted.js'
+export { TerminalHost } from './hosts/terminal.js'
