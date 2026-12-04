@@ -195,7 +195,8 @@ class Parser {
     } else if (this.atLineEnd()) {
       stmt = { type: 'CallStmt', name: t.value, args: [], line }
     } else {
-      return this.notUnderstood()
+      // `shw "hi"` or `greet "Asha"`: parse it as a call so the checker can explain.
+      stmt = { type: 'CallStmt', name: t.value, args: this.commaList(), missingWith: true, line }
     }
     this.endOfLine()
     return stmt

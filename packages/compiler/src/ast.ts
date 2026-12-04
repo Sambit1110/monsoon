@@ -42,7 +42,7 @@ export type Stmt =
   | (Node & { type: 'ListAdd'; value: Expr; list: Expr })
   | (Node & { type: 'ListRemove'; value: Expr; list: Expr })
   | (Node & { type: 'Define'; name: string; params: string[]; body: Stmt[] })
-  | (Node & { type: 'CallStmt'; name: string; args: Expr[] })
+  | (Node & { type: 'CallStmt'; name: string; args: Expr[]; missingWith?: boolean })
   | (Node & { type: 'GiveBack'; value: Expr })
   | (Node & { type: 'Stop' })
   | (Node & { type: 'Wait'; seconds: Expr })
