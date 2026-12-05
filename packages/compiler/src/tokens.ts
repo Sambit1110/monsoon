@@ -27,8 +27,8 @@ export const GAME_WORDS: ReadonlySet<string> = new Set([
 
 /** Every Monsoon word (spec 5.10). None of them can be used as a name. */
 export const KEYWORDS: ReadonlySet<string> = new Set([
-  'show', 'ask',
-  'if', 'otherwise',
+  'print', 'ask',
+  'if', 'else',
   'is', 'not', 'more', 'less', 'than', 'at', 'least', 'most', 'contains', 'and', 'or',
   'repeat', 'times', 'until', 'for', 'each', 'from', 'to', 'in',
   'list', 'add', 'remove', 'item', 'of', 'length', 'random', 'round',

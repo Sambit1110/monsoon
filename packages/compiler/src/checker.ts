@@ -13,8 +13,10 @@ export interface CheckedProgram extends Program {
 }
 
 // Words a suggestion may offer, by where the mistake is. Game words and colours are left out until they can be used.
-const STATEMENT_WORDS = ['show', 'ask', 'if', 'otherwise', 'repeat', 'for', 'add', 'remove', 'give', 'stop', 'wait', 'to']
+const STATEMENT_WORDS = ['print', 'ask', 'if', 'else', 'repeat', 'for', 'add', 'remove', 'give', 'stop', 'wait', 'to']
 const VALUE_WORDS = ['ask', 'not', 'list', 'item', 'length', 'random', 'round', 'yes', 'no']
+// Words other languages use to put text on the screen.
+const PRINT_FAMILY: ReadonlySet<string> = new Set(['show', 'say', 'echo', 'puts', 'display'])
 type Place = 'statement' | 'value'
 
 interface Scope {
@@ -142,7 +144,7 @@ class Checker {
       }
       case 'CallStmt':
         if (!this.words.has(s.name) && (scope.known.has(s.name) || scope.assigned.has(s.name))) {
-          fail(s.line, `\`${s.name}\` is a name, not a word you can run. To see what's in it, use \`show\`.`, `show ${s.name}`)
+          fail(s.line, `\`${s.name}\` is a name, not a word you can run. To see what's in it, use \`print\`.`, `print ${s.name}`)
         }
         this.call(s.name, s.args, s.line, scope, s.missingWith === true, 'statement')
         break
@@ -181,9 +183,7 @@ class Checker {
     }
     const candidates =
       place === 'statement' ? [...STATEMENT_WORDS, ...this.words.keys()] : [...VALUE_WORDS, ...this.words.keys(), ...scope.known]
-    let suggestion = closestWord(name, candidates)
-    // `prnt`, `pirnt`: they meant print, which is `show` in Monsoon
-    if (!suggestion && place === 'statement' && closestWord(name, ['print'])) suggestion = 'show'
+    const suggestion = place === 'statement' && PRINT_FAMILY.has(name) ? 'print' : closestWord(name, candidates)
     if (suggestion) {
       return fail(line, `\`${name}\` isn't a Monsoon word. Did you mean \`${suggestion}\`?`, this.lineWith(line, name, suggestion))
     }

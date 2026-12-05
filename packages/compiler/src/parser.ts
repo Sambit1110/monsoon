@@ -1,10 +1,11 @@
 import type { Branch, CompareOp, Expr, Program, Stmt } from './ast.js'
+import { OTHER_ELSE_WORDS, elseLine } from './else-words.js'
 import { tokenize } from './tokenizer.js'
 import { CompileError, GAME_WORDS, type Token } from './tokens.js'
 
 /** Turn Monsoon source into a syntax tree. Hand-written recursive descent. */
 export function parse(source: string): Program {
-  return new Parser(tokenize(source)).program()
+  return new Parser(tokenize(source), source.split(/\r\n|\r|\n/)).program()
 }
 
 const fail = (line: number, message: string, tryInstead?: string): never => {
@@ -14,7 +15,10 @@ const fail = (line: number, message: string, tryInstead?: string): never => {
 class Parser {
   private pos = 0
 
-  constructor(private tokens: Token[]) {}
+  constructor(
+    private tokens: Token[],
+    private lines: string[],
+  ) {}
 
   // ---- token helpers ----
 
@@ -106,7 +110,7 @@ class Parser {
   private block(keyword: string, depth: number, line: number): Stmt[] {
     this.endOfLine()
     if (this.peek().kind !== 'indent') {
-      fail(line, `The lines that belong to this \`${keyword}\` need to be indented under it.`, '    show "Hello"')
+      fail(line, `The lines that belong to this \`${keyword}\` need to be indented under it.`, '    print "Hello"')
     }
     this.next()
     const body = this.statements(depth + 1)
@@ -127,7 +131,7 @@ class Parser {
 
     let stmt: Stmt
     switch (t.value) {
-      case 'show':
+      case 'print':
         this.next()
         stmt = { type: 'Show', value: this.expr(), line }
         break
@@ -137,8 +141,8 @@ class Parser {
         break
       case 'if':
         return this.ifStatement(depth)
-      case 'otherwise':
-        return fail(line, '`otherwise` needs an `if` just above it, at the same indentation.')
+      case 'else':
+        return fail(line, '`else` needs an `if` just above it, at the same indentation.')
       case 'repeat':
         return this.repeat(depth)
       case 'for':
@@ -182,10 +186,17 @@ class Parser {
     return stmt
   }
 
+  /** `otherwise`, `elif`, `elsif`: point to `else` or `else if`, keeping the rest of the line. */
+  private otherElse(t: Token): never {
+    const fixed = elseLine(this.lines[t.line - 1] ?? '')
+    return fail(t.line, `\`${t.value}\` isn't a Monsoon word. Did you mean \`${fixed.word}\`?`, fixed.line)
+  }
+
   private nameStatement(_depth: number): Stmt {
     const t = this.next()
     const line = t.line
     let stmt: Stmt
+    if (OTHER_ELSE_WORDS.has(t.value.toLowerCase())) this.otherElse(t)
     if (this.isSymbol('=')) {
       this.next()
       if (this.atLineEnd()) fail(line, `\`${t.value} =\` needs a value after the =.`, `${t.value} = 0`)
@@ -208,13 +219,13 @@ class Parser {
     if (this.atLineEnd()) fail(line, "You started an `if` but didn't say what to check.", 'if age is more than 18')
     branches.push({ cond: this.expr(), body: this.block('if', depth, line) })
     let otherwise: Stmt[] | undefined
-    while (this.isWord('otherwise')) {
+    while (this.isWord('else')) {
       const oLine = this.next().line
       if (this.eatWord('if')) {
-        if (this.atLineEnd()) fail(oLine, "You started an `if` but didn't say what to check.", 'otherwise if age is more than 18')
-        branches.push({ cond: this.expr(), body: this.block('otherwise if', depth, oLine) })
+        if (this.atLineEnd()) fail(oLine, "You started an `if` but didn't say what to check.", 'else if age is more than 18')
+        branches.push({ cond: this.expr(), body: this.block('else if', depth, oLine) })
       } else {
-        otherwise = this.block('otherwise', depth, oLine)
+        otherwise = this.block('else', depth, oLine)
         break
       }
     }

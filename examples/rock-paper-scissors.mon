@@ -2,21 +2,21 @@ choices = list "rock", "paper", "scissors"
 score = 0
 rounds = 0
 
-show "Choose one of:"
+print "Choose one of:"
 for each choice in choices
-    show "- " + choice
+    print "- " + choice
 
 repeat until rounds is 3
     you = ask "rock, paper or scissors?"
     me = random item of choices
-    show "I chose " + me
+    print "I chose " + me
     if you is me
-        show "Draw!"
-    otherwise if (you is "rock" and me is "scissors") or (you is "paper" and me is "rock") or (you is "scissors" and me is "paper")
-        show "You win this round!"
+        print "Draw!"
+    else if (you is "rock" and me is "scissors") or (you is "paper" and me is "rock") or (you is "scissors" and me is "paper")
+        print "You win this round!"
         score = score + 1
-    otherwise
-        show "I win this round!"
+    else
+        print "I win this round!"
     rounds = rounds + 1
 
-show "You won " + score + " out of 3"
+print "You won " + score + " out of 3"

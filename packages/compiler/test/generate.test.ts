@@ -22,14 +22,14 @@ function runSource(source: string, answers: string[] = []): string[] {
 
 describe('compile', () => {
   test('shows a sum', () => {
-    expect(compile('show 1 + 2').ok).toBe(true)
-    expect(runSource('show 1 + 2')).toEqual(['3'])
+    expect(compile('print 1 + 2').ok).toBe(true)
+    expect(runSource('print 1 + 2')).toEqual(['3'])
   })
 
   test('reports the first error', () => {
-    expect(compile('shw 1')).toEqual({
+    expect(compile('prnt 1')).toEqual({
       ok: false,
-      error: { line: 1, message: "`shw` isn't a Monsoon word. Did you mean `show`?", tryInstead: 'show 1' },
+      error: { line: 1, message: "`prnt` isn't a Monsoon word. Did you mean `print`?", tryInstead: 'print 1' },
     })
   })
 
@@ -40,13 +40,13 @@ describe('compile', () => {
   })
 
   test('ask', () => {
-    expect(runSource('name = ask "Name?"\nshow "Hi " + name', ['Asha'])).toEqual(['Hi Asha'])
+    expect(runSource('name = ask "Name?"\nprint "Hi " + name', ['Asha'])).toEqual(['Hi Asha'])
   })
 
   test('words change top-level names and keep their own names to themselves', () => {
-    const src = 'count = 0\nto bump\n    count = count + 1\n    bonus_points = 5\nbump\nbump\nshow count'
+    const src = 'count = 0\nto bump\n    count = count + 1\n    bonus_points = 5\nbump\nbump\nprint count'
     expect(runSource(src)).toEqual(['2'])
-    const result = compile(`${src}\nshow bonus_points`)
+    const result = compile(`${src}\nprint bonus_points`)
     expect(result).toEqual({
       ok: false,
       error: { line: 8, message: "`bonus_points` isn't a Monsoon word or a name you've made yet." },
@@ -54,44 +54,44 @@ describe('compile', () => {
   })
 
   test('recursion', () => {
-    const src = 'to fact with n\n    if n is 1\n        give back 1\n    give back n * (fact with n - 1)\nshow fact with 5'
+    const src = 'to fact with n\n    if n is 1\n        give back 1\n    give back n * (fact with n - 1)\nprint fact with 5'
     expect(runSource(src)).toEqual(['120'])
   })
 
   test('names with any letters, marks or digits run', () => {
-    expect(runSource('side = 3\narea² = side * side\nshow area²\ny½ = 2\nshow y½\na⃝ = 1\nshow a⃝\nनाम = "आशा"\nshow नाम')).toEqual(['9', '2', '1', 'आशा'])
+    expect(runSource('side = 3\narea² = side * side\nprint area²\ny½ = 2\nprint y½\na⃝ = 1\nprint a⃝\nनाम = "आशा"\nprint नाम')).toEqual(['9', '2', '1', 'आशा'])
   })
 
   test('names that are JavaScript keywords', () => {
-    expect(runSource('class = 3\nshow class')).toEqual(['3'])
+    expect(runSource('class = 3\nprint class')).toEqual(['3'])
   })
 
   test('for each, counting and over a list', () => {
-    expect(runSource('for each n from 3 to 1\n    show n')).toEqual(['3', '2', '1'])
-    expect(runSource('for each c in list "a", "b"\n    show c')).toEqual(['a', 'b'])
+    expect(runSource('for each n from 3 to 1\n    print n')).toEqual(['3', '2', '1'])
+    expect(runSource('for each c in list "a", "b"\n    print c')).toEqual(['a', 'b'])
   })
 
   test('repeat until', () => {
-    expect(runSource('x = 0\nrepeat until x is 3\n    x = x + 1\nshow x')).toEqual(['3'])
+    expect(runSource('x = 0\nrepeat until x is 3\n    x = x + 1\nprint x')).toEqual(['3'])
   })
 
-  test('repeat, if/otherwise, lists, maths', () => {
+  test('repeat, if/else, lists, maths', () => {
     const src = [
       'colours = list "red"',
       'add "blue" to colours',
       'repeat 2 times',
-      '    show length of colours',
+      '    print length of colours',
       'if item 2 of colours is "BLUE"',
-      '    show "yes"',
-      'otherwise',
-      '    show "no"',
-      'show round 2.6 + -1',
+      '    print "yes"',
+      'else',
+      '    print "no"',
+      'print round 2.6 + -1',
     ].join('\n')
     expect(runSource(src)).toEqual(['2', '2', 'yes', '2'])
   })
 
   test('loops give the host a turn', () => {
-    const result = compile('repeat 2 times\n    show 1')
+    const result = compile('repeat 2 times\n    print 1')
     expect(result.ok && result.js).toContain('$rt.tick()')
   })
 })

@@ -1,4 +1,5 @@
 import type { MonsoonError } from '@monsoon/runtime'
+import { OTHER_ELSE_WORDS, elseLine } from './else-words.js'
 
 const QUOTE = /["“”]/
 
@@ -39,20 +40,18 @@ const dropColon = (line: string) => line.replace(/\s*:\s*$/, '')
 const NAME = '[\\p{L}][\\p{L}\\p{N}\\p{M}_]*'
 
 export function findHabit(line: string, lineNo: number): MonsoonError | null {
+  const found = findRawHabit(line, lineNo)
+  if (found?.tryInstead !== undefined && OTHER_ELSE_WORDS.has(found.tryInstead.split(/\s/)[0].toLowerCase())) {
+    return { ...found, tryInstead: elseLine(found.tryInstead).line }
+  }
+  return found
+}
+
+function findRawHabit(line: string, lineNo: number): MonsoonError | null {
   const masked = outsideText(line, (p) => p).replace(/["“”][^"“”]*["“”]/g, '""')
   const plain = line.trim()
   const make = (message: string, tryInstead?: string): MonsoonError =>
     tryInstead === undefined ? { line: lineNo, message } : { line: lineNo, message, tryInstead }
-
-  // H1: print(...) or print ...
-  const print = /^\s*print\s*\((.*)\)\s*;?\s*$/.exec(line)
-  if (/^\s*print\s*\(/.test(masked)) {
-    return make('In Monsoon, use `show` to put text on the screen.', print ? `show ${print[1].trim()}` : undefined)
-  }
-  const bare = /^\s*print\s+(?!=)(.+?)\s*;?\s*$/.exec(line)
-  if (bare && /^\s*print\s+(?!=)/.test(masked)) {
-    return make('In Monsoon, use `show` to put text on the screen.', `show ${bare[1]}`)
-  }
 
   // H5: list[0]
   const indexRe = new RegExp(`(${NAME})\\s*\\[\\s*(\\d+)\\s*\\]`, 'u')
@@ -86,7 +85,7 @@ export function findHabit(line: string, lineNo: number): MonsoonError | null {
   }
 
   // H3: = or == used to compare
-  const isCheck = /^\s*(if|otherwise\s+if|repeat\s+until)\b/i.test(masked)
+  const isCheck = /^\s*(if|else\s+if|elif|elsif|otherwise\s+if|repeat\s+until)\b/i.test(masked)
   if (masked.includes('==') || (isCheck && masked.includes('='))) {
     const fixed = outsideText(plain, (p) => p.replace(/\s*==?\s*/g, ' is '))
     return make('To compare, use `is`.', tidy(dropColon(fixed)))

@@ -5,5 +5,5 @@ bill = ask "How much is the bill?"
 percent = ask "What tip percent?"
 tip = round (percent_of with bill, percent)
 
-show "Tip: " + tip
-show "Total: " + (bill + tip)
+print "Tip: " + tip
+print "Total: " + (bill + tip)

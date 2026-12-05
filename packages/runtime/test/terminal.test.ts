@@ -10,7 +10,7 @@ test('the terminal host prints and reads lines', async () => {
   output.on('data', (chunk) => (written += chunk))
   input.end('Asha\n')
 
-  const result = compile('name = ask "Name?"\nshow "Hi " + name')
+  const result = compile('name = ask "Name?"\nprint "Hi " + name')
   if (!result.ok) throw new Error(result.error.message)
   const host = new TerminalHost(input, output)
   expect(await run(result.js, host).done).toEqual({ status: 'finished' })
@@ -18,7 +18,7 @@ test('the terminal host prints and reads lines', async () => {
   expect(written).toBe('Name? Hi Asha\n')
 })
 
-const askLoop = 'answer = ask "Type quit to stop"\nrepeat until answer is "quit"\n    answer = ask "Type quit to stop"\nshow "bye"'
+const askLoop = 'answer = ask "Type quit to stop"\nrepeat until answer is "quit"\n    answer = ask "Type quit to stop"\nprint "bye"'
 
 test('when input ends, a program that keeps asking stops quietly', { timeout: 2000 }, async () => {
   const input = new PassThrough()

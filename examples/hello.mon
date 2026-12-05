@@ -1,5 +1,5 @@
 # Your first Monsoon program
-show "Hello, world!"
+print "Hello, world!"
 
 repeat 2 times
-    show "Keep going!"
+    print "Keep going!"

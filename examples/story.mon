@@ -2,18 +2,18 @@ to pause
     wait 0.5 seconds
 
 to ending with words
-    show words
-    show "The end."
+    print words
+    print "The end."
 
 ask "Press enter to start"
-show "You wake up in a forest during the monsoon."
+print "You wake up in a forest during the monsoon."
 pause
 path = ask "Do you go left or right?"
 
 if path is "left"
     ending with "You find a dry cave and sleep well."
-otherwise if path is "right"
+else if path is "right"
     ending with "You find a river and follow it home."
-otherwise
-    show "You stand still. The rain keeps falling."
+else
+    print "You stand still. The rain keeps falling."
     stop

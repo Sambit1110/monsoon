@@ -5,9 +5,9 @@ score = 0
 for each i from 1 to length of questions
     answer = ask item i of questions
     if answer is item i of answers
-        show "Right!"
+        print "Right!"
         score = score + 1
-    otherwise
-        show "The answer was " + item i of answers
+    else
+        print "The answer was " + item i of answers
 
-show "You scored " + score + " out of " + length of questions
+print "You scored " + score + " out of " + length of questions

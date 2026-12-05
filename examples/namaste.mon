@@ -1,4 +1,4 @@
 # Monsoon works with any language inside text, and in names too
 नाम = ask "आपका नाम क्या है?"
-show "नमस्ते, " + नाम + " 🌧️"
-show "आपके नाम में " + length of नाम + " अक्षर हैं"
+print "नमस्ते, " + नाम + " 🌧️"
+print "आपके नाम में " + length of नाम + " अक्षर हैं"

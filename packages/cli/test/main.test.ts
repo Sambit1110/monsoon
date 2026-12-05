@@ -23,7 +23,7 @@ function fakeIO(files: Record<string, string>, answers: string[] = []) {
 
 describe('monsoon run', () => {
   test('runs a program', async () => {
-    const f = fakeIO({ 'hello.mon': 'show "Hello"' })
+    const f = fakeIO({ 'hello.mon': 'print "Hello"' })
     expect(await main(['run', 'hello.mon'], f.io)).toBe(0)
     expect(f.host.transcript).toEqual(['Hello'])
   })
@@ -35,13 +35,13 @@ describe('monsoon run', () => {
   })
 
   test('a compile mistake', async () => {
-    const f = fakeIO({ 'bad.mon': 'shw 1' })
+    const f = fakeIO({ 'bad.mon': 'prnt 1' })
     expect(await main(['run', 'bad.mon'], f.io)).toBe(1)
-    expect(f.err[0].startsWith("Line 1: `shw` isn't a Monsoon word.")).toBe(true)
+    expect(f.err[0].startsWith("Line 1: `prnt` isn't a Monsoon word.")).toBe(true)
   })
 
   test('a mistake while running', async () => {
-    const f = fakeIO({ 'oops.mon': 'show 1 / 0' })
+    const f = fakeIO({ 'oops.mon': 'print 1 / 0' })
     expect(await main(['run', 'oops.mon'], f.io)).toBe(1)
     expect(f.err).toEqual(["Line 1: You can't divide by zero."])
   })
@@ -57,13 +57,13 @@ describe('monsoon run', () => {
 
 describe('monsoon check', () => {
   test('no problems', async () => {
-    const f = fakeIO({ 'good.mon': 'show 1' })
+    const f = fakeIO({ 'good.mon': 'print 1' })
     expect(await main(['check', 'good.mon'], f.io)).toBe(0)
     expect(f.out).toEqual(['No problems found in good.mon.'])
   })
 
   test('a problem', async () => {
-    const f = fakeIO({ 'bad.mon': 'shw 1' })
+    const f = fakeIO({ 'bad.mon': 'prnt 1' })
     expect(await main(['check', 'bad.mon'], f.io)).toBe(1)
     expect(f.err).toHaveLength(1)
   })

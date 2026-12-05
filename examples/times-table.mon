@@ -1,4 +1,4 @@
 n = ask "Which times table?"
 
 for each i from 1 to 10
-    show n + " x " + i + " = " + n * i
+    print n + " x " + i + " = " + n * i

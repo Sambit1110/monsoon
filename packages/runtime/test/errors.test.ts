@@ -6,5 +6,5 @@ test('formatError without a suggestion', () => {
 })
 
 test('formatError with a suggestion', () => {
-  expect(formatError({ line: 4, message: 'Oops.', tryInstead: 'show "hi"' })).toBe('Line 4: Oops.\nTry: show "hi"')
+  expect(formatError({ line: 4, message: 'Oops.', tryInstead: 'print "hi"' })).toBe('Line 4: Oops.\nTry: print "hi"')
 })

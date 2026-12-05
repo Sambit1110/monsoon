@@ -23,7 +23,7 @@ describe('parse: expressions', () => {
   })
 
   test('comparisons, and, not', () => {
-    expect(first('if a is more than 5 and not b\n    show 1')).toMatchObject({
+    expect(first('if a is more than 5 and not b\n    print 1')).toMatchObject({
       type: 'If',
       branches: [{ cond: { type: 'Logic', op: 'and', left: { type: 'Compare', op: 'more' }, right: { type: 'Not' } } }],
     })
@@ -45,18 +45,18 @@ describe('parse: expressions', () => {
 })
 
 describe('parse: statements', () => {
-  test('if / otherwise if / otherwise', () => {
-    const node = first('if a\n    show 1\notherwise if b\n    show 2\notherwise\n    show 3') as any
+  test('if / else if / else', () => {
+    const node = first('if a\n    print 1\nelse if b\n    print 2\nelse\n    print 3') as any
     expect(node.type).toBe('If')
     expect(node.branches).toHaveLength(2)
     expect(node.otherwise).toHaveLength(1)
   })
 
   test('the four loops', () => {
-    expect(first('repeat 3 times\n    show 1')).toMatchObject({ type: 'RepeatTimes', count: { value: 3 } })
-    expect(first('repeat until g is s\n    show 1')).toMatchObject({ type: 'RepeatUntil', cond: { type: 'Compare' } })
-    expect(first('for each n from 1 to 10\n    show n')).toMatchObject({ type: 'ForRange', name: 'n' })
-    expect(first('for each c in colours\n    show c')).toMatchObject({ type: 'ForList', name: 'c', list: { name: 'colours' } })
+    expect(first('repeat 3 times\n    print 1')).toMatchObject({ type: 'RepeatTimes', count: { value: 3 } })
+    expect(first('repeat until g is s\n    print 1')).toMatchObject({ type: 'RepeatUntil', cond: { type: 'Compare' } })
+    expect(first('for each n from 1 to 10\n    print n')).toMatchObject({ type: 'ForRange', name: 'n' })
+    expect(first('for each c in colours\n    print c')).toMatchObject({ type: 'ForList', name: 'c', list: { name: 'colours' } })
   })
 
   test('lists', () => {
@@ -64,11 +64,11 @@ describe('parse: statements', () => {
     expect(first('empty = list')).toMatchObject({ value: { type: 'ListLit', items: [] } })
     expect(first('add "blue" to colours')).toMatchObject({ type: 'ListAdd', value: { value: 'blue' }, list: { name: 'colours' } })
     expect(first('remove "red" from colours')).toMatchObject({ type: 'ListRemove', value: { value: 'red' } })
-    expect(first('show item 1 of colours')).toMatchObject({ value: { type: 'Item', index: { value: 1 }, list: { name: 'colours' } } })
-    expect(first('show length of colours')).toMatchObject({ value: { type: 'Length' } })
-    expect(first('show random item of colours')).toMatchObject({ value: { type: 'RandomItem' } })
-    expect(first('show random 1 to 10')).toMatchObject({ value: { type: 'Random', from: { value: 1 }, to: { value: 10 } } })
-    expect(first('show round x')).toMatchObject({ value: { type: 'Round', value: { type: 'Name', name: 'x' } } })
+    expect(first('print item 1 of colours')).toMatchObject({ value: { type: 'Item', index: { value: 1 }, list: { name: 'colours' } } })
+    expect(first('print length of colours')).toMatchObject({ value: { type: 'Length' } })
+    expect(first('print random item of colours')).toMatchObject({ value: { type: 'RandomItem' } })
+    expect(first('print random 1 to 10')).toMatchObject({ value: { type: 'Random', from: { value: 1 }, to: { value: 10 } } })
+    expect(first('print round x')).toMatchObject({ value: { type: 'Round', value: { type: 'Name', name: 'x' } } })
   })
 
   test('making and using words', () => {
@@ -88,7 +88,7 @@ describe('parse: statements', () => {
   })
 
   test('nodes carry their line', () => {
-    expect(parse('show 1\n\nshow 2').body[1].line).toBe(3)
+    expect(parse('print 1\n\nprint 2').body[1].line).toBe(3)
   })
 })
 
@@ -103,22 +103,39 @@ describe('parse: errors', () => {
   })
 
   test('P2 missing block', () => {
-    expect(errorOf('if yes\nshow 1')).toEqual({
+    expect(errorOf('if yes\nprint 1')).toEqual({
       line: 1,
       message: 'The lines that belong to this `if` need to be indented under it.',
-      tryInstead: '    show "Hello"',
+      tryInstead: '    print "Hello"',
     })
   })
 
   test('P3 unexpected indent', () => {
-    expect(errorOf('show 1\n    show 2')).toEqual({
+    expect(errorOf('print 1\n    print 2')).toEqual({
       line: 2,
       message: "This line is indented, but the line above doesn't start a block. Remove the spaces at the start.",
     })
   })
 
-  test('P4 otherwise without if', () => {
-    expect(errorOf('otherwise\n    show 1')).toEqual({ line: 1, message: '`otherwise` needs an `if` just above it, at the same indentation.' })
+  test('P4 else without if', () => {
+    expect(errorOf('else\n    print 1')).toEqual({ line: 1, message: '`else` needs an `if` just above it, at the same indentation.' })
+  })
+
+  test('otherwise points to else', () => {
+    const IF = 'x = 1\nif x is 1\n    print 1\n'
+    expect(errorOf(IF + 'otherwise\n    print 2')).toEqual({ line: 4, message: "`otherwise` isn't a Monsoon word. Did you mean `else`?", tryInstead: 'else' })
+    expect(errorOf(IF + 'otherwise if x is 2\n    print 2')).toEqual({ line: 4, message: "`otherwise` isn't a Monsoon word. Did you mean `else`?", tryInstead: 'else if x is 2' })
+  })
+
+  test('elif and elsif point to else if', () => {
+    const IF = 'x = 1\nif x is 1\n    print 1\n'
+    for (const w of ['elif', 'elsif']) {
+      expect(errorOf(IF + `${w} x is 2\n    print 2`)).toEqual({ line: 4, message: `\`${w}\` isn't a Monsoon word. Did you mean \`else if\`?`, tryInstead: 'else if x is 2' })
+    }
+  })
+
+  test('else if without a check', () => {
+    expect(errorOf('x = 1\nif x is 1\n    print 1\nelse if\n    print 2')).toEqual({ line: 4, message: "You started an `if` but didn't say what to check.", tryInstead: 'else if age is more than 18' })
   })
 
   test('P5 and P6', () => {
@@ -138,7 +155,7 @@ describe('parse: errors', () => {
   })
 
   test('P9 not understood', () => {
-    expect(errorOf('show )')).toEqual({ line: 1, message: "I didn't understand `)` here." })
+    expect(errorOf('print )')).toEqual({ line: 1, message: "I didn't understand `)` here." })
   })
 
   test('P10 game words', () => {
@@ -146,7 +163,7 @@ describe('parse: errors', () => {
   })
 
   test('P11 to inside a block', () => {
-    expect(errorOf('if yes\n    to f\n        show 1')).toEqual({
+    expect(errorOf('if yes\n    to f\n        print 1')).toEqual({
       line: 2,
       message: 'Make new words with `to` at the start of a line, not inside another block.',
     })

@@ -11,24 +11,24 @@ function js(source: string): string {
 describe('run', () => {
   test('a finished program', async () => {
     const host = new ScriptedHost([])
-    expect(await run(js('show "hi"'), host).done).toEqual({ status: 'finished' })
+    expect(await run(js('print "hi"'), host).done).toEqual({ status: 'finished' })
     expect(host.transcript).toEqual(['hi'])
   })
 
   test('ask gives back numbers as numbers', async () => {
     const host = new ScriptedHost(['13'])
-    await run(js('age = ask "Age?"\nshow age + 1'), host).done
+    await run(js('age = ask "Age?"\nprint age + 1'), host).done
     expect(host.transcript).toEqual(['? Age? → 13', '14'])
   })
 
   test('stop ends the program normally', async () => {
     const host = new ScriptedHost([])
-    expect(await run(js('show 1\nstop\nshow 2'), host).done).toEqual({ status: 'finished' })
+    expect(await run(js('print 1\nstop\nprint 2'), host).done).toEqual({ status: 'finished' })
     expect(host.transcript).toEqual(['1'])
   })
 
   test('a runtime mistake', async () => {
-    expect(await run(js('show item 3 of list "a"'), new ScriptedHost([])).done).toEqual({
+    expect(await run(js('print item 3 of list "a"'), new ScriptedHost([])).done).toEqual({
       status: 'error',
       error: { line: 1, message: 'This list has 1 item, so there is no item 3.' },
     })

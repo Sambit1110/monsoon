@@ -8,12 +8,12 @@ guess = ask "Guess my number"
 
 repeat until guess is secret
     if guess is more than secret
-        show "Too high"
-    otherwise
-        show "Too low"
+        print "Too high"
+    else
+        print "Too low"
     guess = ask "Guess again"
 
-show "You got it!"
+print "You got it!"
 ```
 
 ## Try it
