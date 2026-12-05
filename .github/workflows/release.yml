@@ -1,0 +1,114 @@
+name: release
+
+on:
+  push:
+    tags:
+      - '[0-9]*.[0-9]*.[0-9]*'
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.ref_name }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag matches the version
+        shell: bash
+        run: |
+          version=$(sed -n '/^\[package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p;}' crates/monsoon/Cargo.toml | head -n 1)
+          case "$TAG" in
+            "$version" | "$version"-test.*) ;;
+            *) echo "Tag $TAG does not match version $version in crates/monsoon/Cargo.toml"; exit 1 ;;
+          esac
+      - name: Install Rust
+        shell: bash
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Add target
+        shell: bash
+        run: rustup target add ${{ matrix.target }}
+      - name: Build
+        shell: bash
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package (tar.gz)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: tar -czf "monsoon-$TAG-${{ matrix.target }}.tar.gz" -C "target/${{ matrix.target }}/release" monsoon
+      - name: Package (zip)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path "target/${{ matrix.target }}/release/monsoon.exe" -DestinationPath "monsoon-$env:TAG-${{ matrix.target }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: monsoon-${{ matrix.target }}
+          path: |
+            monsoon-*.tar.gz
+            monsoon-*.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the release
+        shell: bash
+        run: |
+          flags=""
+          case "$TAG" in
+            *-test.*) flags="--prerelease --latest=false" ;;
+          esac
+          gh release create "$TAG" dist/monsoon-* \
+            --repo "${{ github.repository }}" \
+            --title "Monsoon $TAG" \
+            --notes "Monsoon $TAG. Install with the one-line command in the README." \
+            $flags
+
+  install-test:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - name: Install (Mac, Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          MONSOON_VERSION="$TAG" sh install.sh
+          "$HOME/.monsoon/bin/monsoon" --version
+          "$HOME/.monsoon/bin/monsoon" run examples/hello.mon
+      - name: Install (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./install.ps1 -Version $env:TAG
+          $exe = "$env:LOCALAPPDATA\Monsoon\bin\monsoon.exe"
+          if (-not (Test-Path $exe)) { throw "monsoon.exe was not installed" }
+          & $exe --version
+          if ($LASTEXITCODE -ne 0) { throw "monsoon --version failed" }
+          & $exe run examples/hello.mon
+          if ($LASTEXITCODE -ne 0) { throw "monsoon run failed" }
