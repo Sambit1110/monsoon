@@ -1,0 +1,12 @@
+[package]
+name = "monsoon"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+unicode-segmentation = "1.12"
+
+[[bin]]
+name = "monsoon"
+path = "src/main.rs"

@@ -3,3 +3,4 @@ dist
 *.tsbuildinfo
 .superpowers
 .DS_Store
+target/
