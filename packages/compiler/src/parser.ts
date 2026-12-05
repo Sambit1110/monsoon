@@ -196,7 +196,7 @@ class Parser {
     const t = this.next()
     const line = t.line
     let stmt: Stmt
-    if (OTHER_ELSE_WORDS.has(t.value.toLowerCase())) this.otherElse(t)
+    if (OTHER_ELSE_WORDS.has(t.value.toLowerCase()) && !this.isSymbol('=')) this.otherElse(t)
     if (this.isSymbol('=')) {
       this.next()
       if (this.atLineEnd()) fail(line, `\`${t.value} =\` needs a value after the =.`, `${t.value} = 0`)

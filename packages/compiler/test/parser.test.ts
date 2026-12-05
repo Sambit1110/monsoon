@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { CompileError, parse } from '@monsoon/compiler'
+import { CompileError, compile, parse } from '@monsoon/compiler'
 
 const first = (source: string) => parse(source).body[0]
 
@@ -125,6 +125,16 @@ describe('parse: errors', () => {
     const IF = 'x = 1\nif x is 1\n    print 1\n'
     expect(errorOf(IF + 'otherwise\n    print 2')).toEqual({ line: 4, message: "`otherwise` isn't a Monsoon word. Did you mean `else`?", tryInstead: 'else' })
     expect(errorOf(IF + 'otherwise if x is 2\n    print 2')).toEqual({ line: 4, message: "`otherwise` isn't a Monsoon word. Did you mean `else`?", tryInstead: 'else if x is 2' })
+  })
+
+  test('otherwise with only a note after it points to else', () => {
+    const IF = 'x = 1\nif x is 1\n    print 1\n'
+    expect(errorOf(IF + 'otherwise # a note\n    print 2')).toEqual({ line: 4, message: "`otherwise` isn't a Monsoon word. Did you mean `else`?", tryInstead: 'else' })
+  })
+
+  test('otherwise, elif and elsif can be names', () => {
+    expect(compile('otherwise = 3\nprint otherwise').ok).toBe(true)
+    expect(compile('elif = 1\nelsif = 2\nprint elif + elsif').ok).toBe(true)
   })
 
   test('elif and elsif point to else if', () => {

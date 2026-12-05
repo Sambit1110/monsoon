@@ -85,7 +85,7 @@ function findRawHabit(line: string, lineNo: number): MonsoonError | null {
   }
 
   // H3: = or == used to compare
-  const isCheck = /^\s*(if|else\s+if|elif|elsif|otherwise\s+if|repeat\s+until)\b/i.test(masked)
+  const isCheck = /^\s*(if|else\s+if|(?:elif|elsif)(?!\s*=[^=])|otherwise\s+if|repeat\s+until)\b/i.test(masked)
   if (masked.includes('==') || (isCheck && masked.includes('='))) {
     const fixed = outsideText(plain, (p) => p.replace(/\s*==?\s*/g, ' is '))
     return make('To compare, use `is`.', tidy(dropColon(fixed)))

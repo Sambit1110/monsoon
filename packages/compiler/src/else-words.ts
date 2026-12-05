@@ -7,9 +7,19 @@ export function elseSuggestion(rest: string): 'else' | 'else if' {
   return r === '' || /^if\b/i.test(r) ? 'else' : 'else if'
 }
 
+/** The text without a trailing `# note` (a # inside text is kept). */
+function withoutNote(text: string): string {
+  let quoted = false
+  for (let i = 0; i < text.length; i++) {
+    if (/["“”]/.test(text[i])) quoted = !quoted
+    else if (text[i] === '#' && !quoted) return text.slice(0, i)
+  }
+  return text
+}
+
 /** The line with its first word (`otherwise`, `elif`, `elsif`) swapped for `else` or `else if`. */
 export function elseLine(line: string): { word: 'else' | 'else if'; line: string } {
-  const rest = line.trim().replace(/^\S+/, '')
+  const rest = withoutNote(line.trim().replace(/^\S+/, '')).trimEnd()
   const word = elseSuggestion(rest)
   return { word, line: `${word}${rest}` }
 }
