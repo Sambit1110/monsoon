@@ -1,14 +1,20 @@
-use monsoon::errors::{format_error, MonsoonError};
+use monsoon::errors::{MonsoonError, format_error};
 use monsoon::suggest::closest_word;
 use monsoon::tokens::is_keyword;
 
 #[test]
 fn format_error_without_try() {
-    assert_eq!(format_error(&MonsoonError::new(3, "Oops.")), "Line 3: Oops.");
+    assert_eq!(
+        format_error(&MonsoonError::new(3, "Oops.")),
+        "Line 3: Oops."
+    );
 }
 #[test]
 fn format_error_with_try() {
-    assert_eq!(format_error(&MonsoonError::with_try(2, "Oops.", "x = 0")), "Line 2: Oops.\nTry: x = 0");
+    assert_eq!(
+        format_error(&MonsoonError::with_try(2, "Oops.", "x = 0")),
+        "Line 2: Oops.\nTry: x = 0"
+    );
 }
 #[test]
 fn closest_word_allows_two_edits_for_long_words() {

@@ -8,11 +8,23 @@ pub struct MonsoonError {
 
 impl MonsoonError {
     pub fn new(line: usize, message: impl Into<String>) -> Self {
-        MonsoonError { line, message: message.into(), try_instead: None }
+        MonsoonError {
+            line,
+            message: message.into(),
+            try_instead: None,
+        }
     }
 
-    pub fn with_try(line: usize, message: impl Into<String>, try_instead: impl Into<String>) -> Self {
-        MonsoonError { line, message: message.into(), try_instead: Some(try_instead.into()) }
+    pub fn with_try(
+        line: usize,
+        message: impl Into<String>,
+        try_instead: impl Into<String>,
+    ) -> Self {
+        MonsoonError {
+            line,
+            message: message.into(),
+            try_instead: Some(try_instead.into()),
+        }
     }
 }
 
@@ -24,7 +36,7 @@ pub fn format_error(e: &MonsoonError) -> String {
     }
 }
 
-pub const RUNAWAY: &str =
-    "Your program keeps using a word inside itself and never stops. Make sure it stops at some point.";
-pub const OUR_BUG: &str = "Something went wrong inside Monsoon here. This is a bug in Monsoon, not in your code.";
+pub const RUNAWAY: &str = "Your program keeps using a word inside itself and never stops. Make sure it stops at some point.";
+pub const OUR_BUG: &str =
+    "Something went wrong inside Monsoon here. This is a bug in Monsoon, not in your code.";
 pub const TOO_BIG: &str = "This number got too big for Monsoon to work with.";

@@ -46,7 +46,7 @@ fn without_note(text: &str) -> &str {
 }
 
 /// The line with its first word (`otherwise`, `elif`, `elsif`) swapped for `else` or `else if`.
-/// Returns the chosen word and the new line. A trailing `# note` is dropped.
+/// Returns (word, new_line). A trailing `# note` is dropped.
 pub fn else_line(line: &str) -> (&'static str, String) {
     let t = line.trim();
     let after_word = t.find(char::is_whitespace).map_or("", |i| &t[i..]);
@@ -143,7 +143,10 @@ fn mask_text(line: &str) -> String {
     let mut out = String::new();
     let mut i = 0;
     while i < c.len() {
-        if let Some(off) = is_quote(c[i]).then(|| c[i + 1..].iter().position(|&x| is_quote(x))).flatten() {
+        if let Some(off) = is_quote(c[i])
+            .then(|| c[i + 1..].iter().position(|&x| is_quote(x)))
+            .flatten()
+        {
             out.push_str("\"\"");
             i += off + 2;
             continue;
@@ -271,7 +274,12 @@ fn index_at(c: &[char], i: usize) -> Option<(usize, usize, usize, usize)> {
 
 /// Add one to a string of decimal digits.
 fn plus_one(digits: &str) -> String {
-    let mut d: Vec<u8> = digits.bytes().collect();
+    let trimmed = digits.trim_start_matches('0');
+    let mut d: Vec<u8> = if trimmed.is_empty() {
+        vec![b'0']
+    } else {
+        trimmed.bytes().collect()
+    };
     let mut i = d.len();
     loop {
         if i == 0 {
@@ -361,7 +369,8 @@ fn ends_with_comparison(s: &str) -> bool {
 
 fn has_compound_op(masked: &str) -> bool {
     let c: Vec<char> = masked.chars().collect();
-    c.windows(2).any(|w| matches!(w[0], '+' | '-' | '*' | '/') && w[1] == '=')
+    c.windows(2)
+        .any(|w| matches!(w[0], '+' | '-' | '*' | '/') && w[1] == '=')
 }
 
 /// H4: score++, score += 1
@@ -376,12 +385,20 @@ fn step_habit(masked: &str, line: &str, n: usize) -> Option<MonsoonError> {
             && tail_ok(&c[op_at + 2..])
         {
             let name: String = c[start..ne].iter().collect();
-            return Some(MonsoonError::with_try(n, H4, format!("{name} = {name} {} 1", c[op_at])));
+            return Some(MonsoonError::with_try(
+                n,
+                H4,
+                format!("{name} = {name} {} 1", c[op_at]),
+            ));
         }
     }
     let (name, op, value) = compound_parts(line)?;
     if has_compound_op(masked) && !ends_with_comparison(&value) {
-        return Some(MonsoonError::with_try(n, H4, format!("{name} = {name} {op} {value}")));
+        return Some(MonsoonError::with_try(
+            n,
+            H4,
+            format!("{name} = {name} {op} {value}"),
+        ));
     }
     None
 }
@@ -398,12 +415,20 @@ fn comparison_habit(masked: &str, plain: &str, n: usize) -> Option<MonsoonError>
         let p = replace_spaced(&p, ">", " is more than ");
         replace_spaced(&p, "<", " is less than ")
     });
-    Some(MonsoonError::with_try(n, "Monsoon uses words instead of symbols.", tidy(&drop_colon(&fixed))))
+    Some(MonsoonError::with_try(
+        n,
+        "Monsoon uses words instead of symbols.",
+        tidy(&drop_colon(&fixed)),
+    ))
 }
 
 /// The line starts like a check: if, else if, elif, elsif, otherwise if, repeat until.
 fn is_check(masked: &str) -> bool {
-    let c: Vec<char> = masked.trim_start().chars().map(|x| x.to_ascii_lowercase()).collect();
+    let c: Vec<char> = masked
+        .trim_start()
+        .chars()
+        .map(|x| x.to_ascii_lowercase())
+        .collect();
     let word_end = |i: usize| i >= c.len() || !is_ascii_word(c[i]);
     let word = |i: usize, w: &str| -> Option<usize> {
         let p: Vec<char> = w.chars().collect();
@@ -416,7 +441,11 @@ fn is_check(masked: &str) -> bool {
             k > e && word(k, b).is_some_and(word_end)
         })
     };
-    if word(0, "if").is_some_and(word_end) || pair("else", "if") || pair("otherwise", "if") || pair("repeat", "until") {
+    if word(0, "if").is_some_and(word_end)
+        || pair("else", "if")
+        || pair("otherwise", "if")
+        || pair("repeat", "until")
+    {
         return true;
     }
     for w in ["elif", "elsif"] {
@@ -438,7 +467,11 @@ fn equals_habit(masked: &str, plain: &str, n: usize) -> Option<MonsoonError> {
         return None;
     }
     let fixed = outside_text(plain, replace_equals);
-    Some(MonsoonError::with_try(n, "To compare, use `is`.", tidy(&drop_colon(&fixed))))
+    Some(MonsoonError::with_try(
+        n,
+        "To compare, use `is`.",
+        tidy(&drop_colon(&fixed)),
+    ))
 }
 
 /// H8: braces
@@ -465,6 +498,10 @@ fn semicolon_habit(masked: &str, plain: &str, n: usize) -> Option<MonsoonError> 
 /// H6: colon at the end
 fn colon_habit(masked: &str, plain: &str, n: usize) -> Option<MonsoonError> {
     masked.trim_end().ends_with(':').then(|| {
-        MonsoonError::with_try(n, "Monsoon doesn't need a colon at the end of a line.", drop_colon(plain))
+        MonsoonError::with_try(
+            n,
+            "Monsoon doesn't need a colon at the end of a line.",
+            drop_colon(plain),
+        )
     })
 }

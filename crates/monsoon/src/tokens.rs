@@ -23,15 +23,32 @@ pub const COLOURS: &[&str] = &[
 ];
 
 pub const GAME_WORDS: &[&str] = &[
-    "circle", "square", "text", "size", "background", "move", "left", "right", "up", "down", "hide", "when", "key",
-    "touches", "edge", "clicked", "every", "forever",
+    "circle",
+    "square",
+    "text",
+    "size",
+    "background",
+    "move",
+    "left",
+    "right",
+    "up",
+    "down",
+    "hide",
+    "when",
+    "key",
+    "touches",
+    "edge",
+    "clicked",
+    "every",
+    "forever",
 ];
 
 /// Every Monsoon word other than the game words and colours.
 pub const KEYWORDS: &[&str] = &[
-    "print", "ask", "if", "else", "is", "not", "more", "less", "than", "at", "least", "most", "contains", "and", "or",
-    "repeat", "times", "until", "for", "each", "from", "to", "in", "list", "add", "remove", "item", "of", "length",
-    "random", "round", "with", "give", "back", "yes", "no", "stop", "wait", "second", "seconds",
+    "print", "ask", "if", "else", "is", "not", "more", "less", "than", "at", "least", "most",
+    "contains", "and", "or", "repeat", "times", "until", "for", "each", "from", "to", "in", "list",
+    "add", "remove", "item", "of", "length", "random", "round", "with", "give", "back", "yes",
+    "no", "stop", "wait", "second", "seconds",
 ];
 
 /// True for every Monsoon word (KEYWORDS, GAME_WORDS and COLOURS); none can be used as a name.
