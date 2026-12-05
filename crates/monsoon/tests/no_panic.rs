@@ -31,45 +31,58 @@ impl Rng {
     }
 }
 
-/// Compile and drive a source; Some(why) when something panicked or hit a Monsoon bug.
-fn problem_with(src: &str) -> Option<String> {
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Outcome {
+    CompileError,
+    Finished,
+    RuntimeError,
+    StillRunning,
+}
+
+/// Compile and drive a source; Err(why) when something panicked or hit a Monsoon bug.
+fn drive(src: &str) -> Result<Outcome, String> {
     let outcome = std::panic::catch_unwind(|| {
         let program = match compile(src) {
             Ok(p) => p,
             Err(e) if e.message == OUR_BUG => {
-                return Some("compile gave the bug message".to_string());
+                return Err("compile gave the bug message".to_string());
             }
-            Err(_) => return None,
+            Err(_) => return Ok(Outcome::CompileError),
         };
         let mut vm = Vm::new(&program);
         let mut host = ScriptedHost::new(&[]);
         for _ in 0..50 {
             match vm.run(&mut host, 1000) {
-                Step::Finished => break,
+                Step::Finished => return Ok(Outcome::Finished),
                 Step::Ask(_) => vm.answer("1"),
                 Step::Wait(_) | Step::SliceUsed => {}
                 Step::Error(e) if e.message == OUR_BUG => {
-                    return Some("the VM gave the bug message".to_string());
+                    return Err("the VM gave the bug message".to_string());
                 }
-                Step::Error(_) => break,
+                Step::Error(_) => return Ok(Outcome::RuntimeError),
             }
         }
-        None
+        Ok(Outcome::StillRunning)
     });
     match outcome {
-        Ok(problem) => problem,
-        Err(_) => Some("a panic escaped".to_string()),
+        Ok(r) => r,
+        Err(_) => Err("a panic escaped".to_string()),
     }
 }
 
-fn check_all(name: &str, sources: Vec<String>) {
+/// Counts of how the sources ended: compile error, finished, runtime error, still running.
+fn check_all(name: &str, sources: Vec<String>) -> [usize; 4] {
     println!("{name}: seed {SEED:#x}, {} sources", sources.len());
     let mut failures = Vec::new();
+    let mut counts = [0; 4];
     for src in &sources {
-        if let Some(why) = problem_with(src) {
-            failures.push(format!("{why}\n--- source ---\n{src}\n--------------"));
-            if failures.len() >= 5 {
-                break;
+        match drive(src) {
+            Ok(o) => counts[o as usize] += 1,
+            Err(why) => {
+                failures.push(format!("{why}\n--- source ---\n{src}\n--------------"));
+                if failures.len() >= 5 {
+                    break;
+                }
             }
         }
     }
@@ -78,6 +91,11 @@ fn check_all(name: &str, sources: Vec<String>) {
         "{name} (seed {SEED:#x}) found problems:\n{}",
         failures.join("\n")
     );
+    println!(
+        "{name}: compile errors {}, finished {}, runtime errors {}, still running {}",
+        counts[0], counts[1], counts[2], counts[3]
+    );
+    counts
 }
 
 #[test]
@@ -132,7 +150,7 @@ fn random_token_soup() {
         }
         sources.push(src);
     }
-    check_all("random_token_soup", sources);
+    let _ = check_all("random_token_soup", sources);
 }
 
 fn expr(rng: &mut Rng, depth: usize) -> String {
@@ -155,13 +173,14 @@ fn expr(rng: &mut Rng, depth: usize) -> String {
         0 => format!("item 1 of {}", expr(rng, depth - 1)),
         1 => format!("length of {}", expr(rng, depth - 1)),
         2 => format!("{} + {}", expr(rng, depth - 1), expr(rng, depth - 1)),
-        3 => format!("not {}", expr(rng, depth - 1)),
+        3 => format!("(not {})", expr(rng, depth - 1)),
         4 => format!("w with {}", expr(rng, depth - 1)),
         _ => rng.pick(&leaves).to_string(),
     }
 }
 
 fn statement(rng: &mut Rng, out: &mut String) {
+    // `give back` is only valid inside a word, so it appears only in the `to w` template.
     let e = |rng: &mut Rng| expr(rng, 2);
     match rng.below(12) {
         0 => out.push_str(&format!("x = {}\n", e(rng))),
@@ -180,12 +199,16 @@ fn statement(rng: &mut Rng, out: &mut String) {
         )),
         5 => out.push_str(&format!("add {} to xs\n", e(rng))),
         6 => out.push_str(&format!(
-            "to w with a\n    give back {}\nw with {}\n",
+            "to v with a\n    give back {}\nv with {}\n",
             e(rng),
             e(rng)
         )),
-        7 => out.push_str(&format!("give back {}\n", e(rng))),
-        8 => out.push_str("wait 0\n"),
+        7 => out.push_str("x = 1\n"),
+        8 => out.push_str(if rng.below(4) == 0 {
+            "wait 0\n"
+        } else {
+            "wait 0 seconds\n"
+        }),
         9 => out.push_str("stop\n"),
         10 => out.push_str("xs = list 1, 2\n"),
         _ => out.push_str(&format!("x = {}\n", e(rng))),
@@ -196,31 +219,30 @@ fn statement(rng: &mut Rng, out: &mut String) {
 fn random_small_programs() {
     let mut rng = Rng(SEED ^ 0x9e37_79b9_7f4a_7c15);
     let mut sources = Vec::new();
-    for _ in 0..2000 {
-        let mut src = String::new();
+    for i in 0..2000 {
+        // Most programs start by defining the names the templates use, so they get past the checker.
+        let mut src = if i % 5 == 0 {
+            String::new()
+        } else {
+            String::from("xs = list 1, 2\nx = 1\nn = 1\nto w with a\n    give back a\n")
+        };
         for _ in 0..(1 + rng.below(12)) {
             statement(&mut rng, &mut src);
         }
         sources.push(src);
     }
-    check_all("random_small_programs", sources);
-}
-
-#[test]
-fn random_small_programs_mostly_compile() {
-    // A guard that the generator is useful: many programs get past the checker.
-    let mut rng = Rng(SEED ^ 0x9e37_79b9_7f4a_7c15);
-    let mut compiled = 0;
-    for _ in 0..500 {
-        let mut src = String::from("xs = list 1, 2\nx = 1\nn = 1\n");
-        for _ in 0..(1 + rng.below(6)) {
-            statement(&mut rng, &mut src);
-        }
-        if compile(&src).is_ok() {
-            compiled += 1;
-        }
-    }
-    assert!(compiled > 50, "only {compiled} of 500 compiled");
+    let [compile_errors, finished, runtime_errors, _running] =
+        check_all("random_small_programs", sources);
+    // The run is only evidence if many programs really reach the VM.
+    assert!(
+        compile_errors <= 1000,
+        "too few compiled: {compile_errors} of 2000 failed to compile"
+    );
+    assert!(finished >= 200, "only {finished} programs finished");
+    assert!(
+        runtime_errors >= 200,
+        "only {runtime_errors} programs ended in a runtime error"
+    );
 }
 
 #[test]
