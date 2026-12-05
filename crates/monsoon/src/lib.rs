@@ -1,6 +1,7 @@
 pub mod ast;
 pub mod bytecode;
 pub mod checker;
+pub mod cli;
 pub mod compile;
 pub mod errors;
 pub mod habits;
