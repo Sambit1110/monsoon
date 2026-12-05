@@ -1,4 +1,5 @@
 pub mod ast;
+pub mod bytecode;
 pub mod checker;
 pub mod compile;
 pub mod errors;

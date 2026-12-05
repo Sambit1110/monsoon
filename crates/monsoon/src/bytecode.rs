@@ -1,0 +1,621 @@
+//! The instructions the VM runs, the compiler that makes them, and the listing that shows them.
+
+use crate::ast::{BinOp, CompareOp, Expr, ExprKind, LogicOp, Stmt, StmtKind};
+use crate::checker::{CheckedProgram, assigned_names};
+use crate::errors::{MonsoonError, OUR_BUG};
+use crate::value::{Value, format_value};
+
+/// Where a name lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    Global(u32),
+    Local(u32),
+}
+
+/// Which `need yes/no` check an instruction is making.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Check {
+    If,
+    RepeatUntil,
+    And,
+    Or,
+    Not,
+}
+
+impl Check {
+    pub fn text(self) -> &'static str {
+        match self {
+            Check::If => "if",
+            Check::RepeatUntil => "repeat until",
+            Check::And => "and",
+            Check::Or => "or",
+            Check::Not => "not",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Op {
+    Constant(u32),
+    Bool(bool),
+    MakeList(u32),
+    Get(Slot),
+    Set(Slot),
+    Drop,
+    Plus,
+    Minus,
+    Times,
+    Divide,
+    Negate,
+    Is,
+    IsNot,
+    More,
+    Less,
+    AtLeast,
+    AtMost,
+    Contains,
+    NeedYesNo(Check),
+    Not,
+    Jump(u32),
+    JumpIfNo(u32),
+    Ask,
+    Print,
+    Random,
+    RandomItem(Option<u32>),
+    Round,
+    Item(Option<u32>),
+    Length,
+    ListAdd(Option<u32>),
+    ListRemove(Option<u32>),
+    RepeatStart,
+    RepeatNext(u32),
+    CountStart,
+    CountNext(Slot, u32),
+    ListStart(Option<u32>),
+    ListNext(Slot, u32),
+    Call(u32, u32),
+    CallForValue(u32, u32),
+    GiveBack,
+    EndWord,
+    Stop,
+    Wait,
+    End,
+}
+
+#[derive(Debug, Clone)]
+pub struct Chunk {
+    pub name: String,
+    pub params: Vec<String>,
+    pub code: Vec<Op>,
+    /// The source line of each instruction; same length as `code`.
+    pub lines: Vec<usize>,
+    pub constants: Vec<Value>,
+    /// Parameters first, then the other names assigned in the word.
+    pub local_names: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Program {
+    pub main: Chunk,
+    pub words: Vec<Chunk>,
+    pub global_names: Vec<String>,
+}
+
+// ---- compiler ----
+
+/// Turn a checked program into bytecode.
+pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError> {
+    let mut failed = false;
+    let mut words = Vec::new();
+    for (name, info) in &checked.words {
+        let body = checked
+            .body
+            .iter()
+            .find_map(|s| find_define(s, name))
+            .unwrap_or(&[]);
+        let mut local_names: Vec<String> = info.params.clone();
+        for n in assigned_names(body) {
+            if !checked.globals.contains(&n) && !info.params.contains(&n) {
+                local_names.push(n);
+            }
+        }
+        let mut c = Compiler::new(checked, name, info.params.clone(), local_names, true);
+        c.statements(body);
+        let line = last_line(body);
+        c.emit(Op::EndWord, line);
+        failed |= c.failed;
+        words.push(c.chunk);
+    }
+    let mut c = Compiler::new(checked, "main", Vec::new(), Vec::new(), false);
+    c.statements(&checked.body);
+    let main_stmts: Vec<&Stmt> = checked
+        .body
+        .iter()
+        .filter(|s| !matches!(s.kind, StmtKind::Define { .. }))
+        .collect();
+    let line = main_stmts.last().map_or(1, |s| s.line);
+    c.emit(Op::End, line);
+    failed |= c.failed;
+    if failed {
+        return Err(MonsoonError::new(1, OUR_BUG));
+    }
+    Ok(Program {
+        main: c.chunk,
+        words,
+        global_names: checked.globals.clone(),
+    })
+}
+
+fn find_define<'a>(s: &'a Stmt, word: &str) -> Option<&'a [Stmt]> {
+    match &s.kind {
+        StmtKind::Define { name, body, .. } if name == word => Some(body),
+        _ => None,
+    }
+}
+
+fn last_line(body: &[Stmt]) -> usize {
+    body.last().map_or(1, |s| s.line)
+}
+
+struct Compiler<'a> {
+    checked: &'a CheckedProgram,
+    chunk: Chunk,
+    in_word: bool,
+    failed: bool,
+}
+
+impl<'a> Compiler<'a> {
+    fn new(
+        checked: &'a CheckedProgram,
+        name: &str,
+        params: Vec<String>,
+        local_names: Vec<String>,
+        in_word: bool,
+    ) -> Self {
+        Compiler {
+            checked,
+            chunk: Chunk {
+                name: name.to_string(),
+                params,
+                code: Vec::new(),
+                lines: Vec::new(),
+                constants: Vec::new(),
+                local_names,
+            },
+            in_word,
+            failed: false,
+        }
+    }
+
+    fn emit(&mut self, op: Op, line: usize) -> usize {
+        self.chunk.code.push(op);
+        self.chunk.lines.push(line);
+        self.chunk.code.len() - 1
+    }
+
+    fn here(&self) -> u32 {
+        self.chunk.code.len() as u32
+    }
+
+    fn patch(&mut self, at: usize, target: u32) {
+        match &mut self.chunk.code[at] {
+            Op::Jump(t)
+            | Op::JumpIfNo(t)
+            | Op::RepeatNext(t)
+            | Op::CountNext(_, t)
+            | Op::ListNext(_, t) => *t = target,
+            _ => self.failed = true,
+        }
+    }
+
+    fn constant(&mut self, v: Value) -> u32 {
+        self.chunk.constants.push(v);
+        (self.chunk.constants.len() - 1) as u32
+    }
+
+    fn label(&mut self, e: &Expr) -> Option<u32> {
+        match &e.kind {
+            ExprKind::Name(n) => Some(self.constant(Value::Text(n.as_str().into()))),
+            _ => None,
+        }
+    }
+
+    fn slot(&mut self, name: &str) -> Slot {
+        if self.in_word
+            && let Some(i) = self.chunk.local_names.iter().position(|n| n == name)
+        {
+            return Slot::Local(i as u32);
+        }
+        match self.checked.globals.iter().position(|n| n == name) {
+            Some(i) => Slot::Global(i as u32),
+            None => {
+                self.failed = true;
+                Slot::Global(0)
+            }
+        }
+    }
+
+    fn word_index(&mut self, name: &str) -> u32 {
+        match self.checked.words.iter().position(|(n, _)| n == name) {
+            Some(i) => i as u32,
+            None => {
+                self.failed = true;
+                0
+            }
+        }
+    }
+
+    fn statements(&mut self, body: &[Stmt]) {
+        for s in body {
+            self.statement(s);
+        }
+    }
+
+    fn statement(&mut self, s: &Stmt) {
+        let line = s.line;
+        match &s.kind {
+            StmtKind::Assign { name, value } => {
+                self.expr(value);
+                let slot = self.slot(name);
+                self.emit(Op::Set(slot), line);
+            }
+            StmtKind::Print(e) => {
+                self.expr(e);
+                self.emit(Op::Print, line);
+            }
+            StmtKind::AskStmt(e) => {
+                self.expr(e);
+                self.emit(Op::Ask, line);
+                self.emit(Op::Drop, line);
+            }
+            StmtKind::If {
+                branches,
+                else_body,
+            } => {
+                let mut to_end = Vec::new();
+                for b in branches {
+                    let cl = b.cond.line;
+                    self.expr(&b.cond);
+                    self.emit(Op::NeedYesNo(Check::If), cl);
+                    let skip = self.emit(Op::JumpIfNo(0), cl);
+                    self.statements(&b.body);
+                    to_end.push(self.emit(Op::Jump(0), line));
+                    let next = self.here();
+                    self.patch(skip, next);
+                }
+                if let Some(eb) = else_body {
+                    self.statements(eb);
+                }
+                let end = self.here();
+                for j in to_end {
+                    self.patch(j, end);
+                }
+            }
+            StmtKind::RepeatTimes { count, body } => {
+                self.expr(count);
+                self.emit(Op::RepeatStart, line);
+                let head = self.here();
+                let next = self.emit(Op::RepeatNext(0), line);
+                self.statements(body);
+                self.emit(Op::Jump(head), line);
+                let done = self.here();
+                self.patch(next, done);
+            }
+            StmtKind::RepeatUntil { cond, body } => {
+                let head = self.here();
+                self.expr(cond);
+                self.emit(Op::NeedYesNo(Check::RepeatUntil), line);
+                self.emit(Op::Not, line);
+                let exit = self.emit(Op::JumpIfNo(0), line);
+                self.statements(body);
+                self.emit(Op::Jump(head), line);
+                let done = self.here();
+                self.patch(exit, done);
+            }
+            StmtKind::ForRange {
+                name,
+                from,
+                to,
+                body,
+            } => {
+                self.expr(from);
+                self.expr(to);
+                self.emit(Op::CountStart, line);
+                let slot = self.slot(name);
+                let head = self.here();
+                let next = self.emit(Op::CountNext(slot, 0), line);
+                self.statements(body);
+                self.emit(Op::Jump(head), line);
+                let done = self.here();
+                self.patch(next, done);
+            }
+            StmtKind::ForList { name, list, body } => {
+                self.expr(list);
+                let label = self.label(list);
+                self.emit(Op::ListStart(label), line);
+                let slot = self.slot(name);
+                let head = self.here();
+                let next = self.emit(Op::ListNext(slot, 0), line);
+                self.statements(body);
+                self.emit(Op::Jump(head), line);
+                let done = self.here();
+                self.patch(next, done);
+            }
+            StmtKind::ListAdd { value, list } => {
+                self.expr(value);
+                self.expr(list);
+                let label = self.label(list);
+                self.emit(Op::ListAdd(label), line);
+            }
+            StmtKind::ListRemove { value, list } => {
+                self.expr(value);
+                self.expr(list);
+                let label = self.label(list);
+                self.emit(Op::ListRemove(label), line);
+            }
+            StmtKind::Define { .. } => {}
+            StmtKind::CallStmt { name, args, .. } => {
+                for a in args {
+                    self.expr(a);
+                }
+                let w = self.word_index(name);
+                self.emit(Op::Call(w, args.len() as u32), line);
+            }
+            StmtKind::GiveBack(e) => {
+                self.expr(e);
+                self.emit(Op::GiveBack, line);
+            }
+            StmtKind::Stop => {
+                self.emit(Op::Stop, line);
+            }
+            StmtKind::Wait(e) => {
+                self.expr(e);
+                self.emit(Op::Wait, line);
+            }
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        let line = e.line;
+        match &e.kind {
+            ExprKind::Num(n) => {
+                let c = self.constant(Value::Number(*n));
+                self.emit(Op::Constant(c), line);
+            }
+            ExprKind::Text(t) => {
+                let c = self.constant(Value::Text(t.as_str().into()));
+                self.emit(Op::Constant(c), line);
+            }
+            ExprKind::Bool(b) => {
+                self.emit(Op::Bool(*b), line);
+            }
+            ExprKind::Name(n) => {
+                let slot = self.slot(n);
+                self.emit(Op::Get(slot), line);
+            }
+            ExprKind::Binary { op, left, right } => {
+                self.expr(left);
+                self.expr(right);
+                let op = match op {
+                    BinOp::Add => Op::Plus,
+                    BinOp::Sub => Op::Minus,
+                    BinOp::Mul => Op::Times,
+                    BinOp::Div => Op::Divide,
+                };
+                self.emit(op, line);
+            }
+            ExprKind::Neg(v) => {
+                self.expr(v);
+                self.emit(Op::Negate, line);
+            }
+            ExprKind::Compare { op, left, right } => {
+                self.expr(left);
+                self.expr(right);
+                let op = match op {
+                    CompareOp::Is => Op::Is,
+                    CompareOp::IsNot => Op::IsNot,
+                    CompareOp::More => Op::More,
+                    CompareOp::Less => Op::Less,
+                    CompareOp::AtLeast => Op::AtLeast,
+                    CompareOp::AtMost => Op::AtMost,
+                    CompareOp::Contains => Op::Contains,
+                };
+                self.emit(op, line);
+            }
+            ExprKind::Logic { op, left, right } => {
+                let check = match op {
+                    LogicOp::And => Check::And,
+                    LogicOp::Or => Check::Or,
+                };
+                self.expr(left);
+                self.emit(Op::NeedYesNo(check), line);
+                if *op == LogicOp::Or {
+                    self.emit(Op::Not, line);
+                }
+                let short = self.emit(Op::JumpIfNo(0), line);
+                self.expr(right);
+                self.emit(Op::NeedYesNo(check), line);
+                let over = self.emit(Op::Jump(0), line);
+                let short_at = self.here();
+                self.patch(short, short_at);
+                self.emit(Op::Bool(*op == LogicOp::Or), line);
+                let end = self.here();
+                self.patch(over, end);
+            }
+            ExprKind::Not(v) => {
+                self.expr(v);
+                self.emit(Op::NeedYesNo(Check::Not), line);
+                self.emit(Op::Not, line);
+            }
+            ExprKind::Ask(p) => {
+                self.expr(p);
+                self.emit(Op::Ask, line);
+            }
+            ExprKind::Random { from, to } => {
+                self.expr(from);
+                self.expr(to);
+                self.emit(Op::Random, line);
+            }
+            ExprKind::RandomItem(l) => {
+                self.expr(l);
+                let label = self.label(l);
+                self.emit(Op::RandomItem(label), line);
+            }
+            ExprKind::Round(v) => {
+                self.expr(v);
+                self.emit(Op::Round, line);
+            }
+            ExprKind::Item { index, list } => {
+                self.expr(list);
+                self.expr(index);
+                let label = self.label(list);
+                self.emit(Op::Item(label), line);
+            }
+            ExprKind::Length(v) => {
+                self.expr(v);
+                self.emit(Op::Length, line);
+            }
+            ExprKind::ListLit(items) => {
+                for i in items {
+                    self.expr(i);
+                }
+                self.emit(Op::MakeList(items.len() as u32), line);
+            }
+            ExprKind::CallExpr { name, args } => {
+                for a in args {
+                    self.expr(a);
+                }
+                let w = self.word_index(name);
+                self.emit(Op::CallForValue(w, args.len() as u32), line);
+            }
+        }
+    }
+}
+
+// ---- listing ----
+
+fn quote(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn slot_name(program: &Program, chunk: &Chunk, slot: Slot) -> String {
+    let (names, i) = match slot {
+        Slot::Global(i) => (&program.global_names, i),
+        Slot::Local(i) => (&chunk.local_names, i),
+    };
+    names.get(i as usize).cloned().unwrap_or_else(|| "?".into())
+}
+
+fn with_label(chunk: &Chunk, head: &str, label: Option<u32>) -> String {
+    match label.and_then(|i| chunk.constants.get(i as usize)) {
+        Some(v) => format!("{head} {}", format_value(v)),
+        None => head.to_string(),
+    }
+}
+
+fn op_text(program: &Program, chunk: &Chunk, op: &Op) -> String {
+    let to = |t: &u32| t + 1;
+    let word = |i: &u32| {
+        program
+            .words
+            .get(*i as usize)
+            .map_or("?".to_string(), |w| w.name.clone())
+    };
+    match op {
+        Op::Constant(i) => match chunk.constants.get(*i as usize) {
+            Some(Value::Text(t)) => format!("text {}", quote(t)),
+            Some(v) => format!("number {}", format_value(v)),
+            None => "number ?".to_string(),
+        },
+        Op::Bool(true) => "yes".into(),
+        Op::Bool(false) => "no".into(),
+        Op::MakeList(n) => format!("make list {n}"),
+        Op::Get(s) => format!("get {}", slot_name(program, chunk, *s)),
+        Op::Set(s) => format!("set {}", slot_name(program, chunk, *s)),
+        Op::Drop => "drop".into(),
+        Op::Plus => "plus".into(),
+        Op::Minus => "minus".into(),
+        Op::Times => "times".into(),
+        Op::Divide => "divide".into(),
+        Op::Negate => "negate".into(),
+        Op::Is => "is".into(),
+        Op::IsNot => "is not".into(),
+        Op::More => "is more than".into(),
+        Op::Less => "is less than".into(),
+        Op::AtLeast => "is at least".into(),
+        Op::AtMost => "is at most".into(),
+        Op::Contains => "contains".into(),
+        Op::NeedYesNo(c) => format!("need yes/no for \"{}\"", c.text()),
+        Op::Not => "not".into(),
+        Op::Jump(t) => format!("jump to {}", to(t)),
+        Op::JumpIfNo(t) => format!("if no, jump to {}", to(t)),
+        Op::Ask => "ask".into(),
+        Op::Print => "print".into(),
+        Op::Random => "random".into(),
+        Op::RandomItem(l) => with_label(chunk, "random item of", *l),
+        Op::Round => "round".into(),
+        Op::Item(l) => with_label(chunk, "item of", *l),
+        Op::Length => "length of".into(),
+        Op::ListAdd(l) => with_label(chunk, "add to", *l),
+        Op::ListRemove(l) => with_label(chunk, "remove from", *l),
+        Op::RepeatStart => "repeat-start".into(),
+        Op::RepeatNext(t) => format!("repeat-next, done: jump to {}", to(t)),
+        Op::CountStart => "count-start".into(),
+        Op::CountNext(s, t) => format!(
+            "count-next {}, done: jump to {}",
+            slot_name(program, chunk, *s),
+            to(t)
+        ),
+        Op::ListStart(l) => with_label(chunk, "list-start", *l),
+        Op::ListNext(s, t) => format!(
+            "list-next {}, done: jump to {}",
+            slot_name(program, chunk, *s),
+            to(t)
+        ),
+        Op::Call(w, _) => format!("call {}", word(w)),
+        Op::CallForValue(w, _) => format!("call {} for a value", word(w)),
+        Op::GiveBack => "give back".into(),
+        Op::EndWord => "end of word".into(),
+        Op::Stop => "stop".into(),
+        Op::Wait => "wait".into(),
+        Op::End => "end".into(),
+    }
+}
+
+/// A readable list of every instruction, main first and then each word.
+pub fn listing(program: &Program) -> String {
+    let mut parts = Vec::new();
+    let chunks = std::iter::once(&program.main).chain(program.words.iter());
+    for chunk in chunks {
+        let mut text = if chunk.name == "main" && std::ptr::eq(chunk, &program.main) {
+            "main\n".to_string()
+        } else if chunk.params.is_empty() {
+            format!("to {}\n", chunk.name)
+        } else {
+            format!("to {} with {}\n", chunk.name, chunk.params.join(", "))
+        };
+        for (i, op) in chunk.code.iter().enumerate() {
+            let line = chunk.lines.get(i).copied().unwrap_or(1);
+            text.push_str(&format!(
+                "{:>6}  line {:<4} {}\n",
+                i + 1,
+                line,
+                op_text(program, chunk, op)
+            ));
+        }
+        parts.push(text);
+    }
+    parts.join("\n")
+}
