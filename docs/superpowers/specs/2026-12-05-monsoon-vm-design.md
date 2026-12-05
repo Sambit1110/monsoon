@@ -8,8 +8,9 @@ overturn.
 
 This document replaces section 7 (the compiler), section 9 (the command-line tool) and
 section 10 (repo layout) of `2026-12-05-monsoon-language-design.md`. It also changes one
-language rule from section 5.2 of that document: names now use English letters only
-(section 6.1 here). Everything else in that document, the rest of the language above all,
+language rules of that document: names now use English letters only (section 6.1 here),
+and two words change, `print` replacing `show` and `else` replacing `otherwise`
+(section 6.2 here). Everything else in that document, the rest of the language above all,
 still holds.
 
 ---
@@ -78,7 +79,7 @@ native program.
 
 - Language: Rust, stable channel (1.100 is installed), edition 2024. **(call)**
 - No external crates in the compiler and VM, with one exception: `unicode-segmentation`,
-  for counting the letters in text (section 6.4). Rust's standard library has no Unicode
+  for counting the letters in text (section 6.5). Rust's standard library has no Unicode
   letter-splitting tables, and an emoji like `"☔"` or `"👍🏽"` must still count as 1 letter.
   **(call)**
 - Tests use no external crates either. The test helper reads the existing
@@ -168,7 +169,7 @@ with the source line of each one, for example:
 ```
 main
      1  line 1   text "Hello, world!"
-     2  line 1   show
+     2  line 1   print
      3  line 3   number 2
      4  line 3   repeat-start
    ...
@@ -210,10 +211,10 @@ the **VM** runs it.
   ```
   sky = ask "Is it rainy or sunny?"
   if sky is "rainy"
-      show "Take an umbrella ☔"
-  otherwise
-      show "Wear a cap 😎"
-  show "An emoji counts as " + length of "☔" + " letter"
+      print "Take an umbrella ☔"
+  else
+      print "Wear a cap 😎"
+  print "An emoji counts as " + length of "☔" + " letter"
   ```
 
 - Every test that uses Hindi text uses English text and emoji instead.
@@ -222,7 +223,33 @@ the **VM** runs it.
   rule is not changed, because it is being removed.
 - This also means the tokenizer needs no Unicode letter tables.
 
-### 6.2 The bytecode **(call; details left to the builder)**
+### 6.2 Two words change: `print` and `else` **(owner)**
+
+- `print` replaces `show`: `print "Hello"`, `print score`.
+- `else` replaces `otherwise`, and `else if` replaces `otherwise if`.
+- `show` and `otherwise` stop being Monsoon words. There is still only one way to do each
+  thing.
+- **This change is made in the TypeScript version first**, as step 0 of the work, so the
+  reference, the shared examples and the README all use the new words before the Rust
+  port starts. Rust then copies the updated reference. **(call)**
+- What follows from it **(calls)**:
+  - The H1 habit (`print(...)` → "use `show`") goes away. `print("hi")` now just works,
+    because brackets around a value were always allowed, so Python's way of writing it
+    runs too.
+  - Every message and `Try:` line that names `show` or `otherwise` names `print` or
+    `else` instead. For example, P4 becomes "`else` needs an `if` just above it, at the
+    same indentation." The H3 habit recognises `else if` lines.
+  - The special suggestion that sends `prnt` to `show` goes away. `prnt` is now close to
+    `print`, so the normal suggestion finds it.
+  - Words from other languages get a suggestion that points somewhere useful, instead of
+    a dead end. `show`, `say`, `echo`, `puts` and `display` at the start of a line
+    suggest `print`. `otherwise`, `elif` and `elsif` suggest `else` (or `else if` when a
+    check follows). For example, `show "hi"` gives "`show` isn't a Monsoon word. Did you
+    mean `print`?" with "Try: print "hi"".
+  - Every example and the README switch to `print` and `else`. The golden transcripts
+    don't change, because they only hold what the programs print and the answers.
+
+### 6.3 The bytecode **(call; details left to the builder)**
 
 - A stack machine, like Java's and Python's VMs: instructions push and pop values on a
   stack.
@@ -234,7 +261,7 @@ the **VM** runs it.
 - Instructions are a Rust `enum`, kept in memory only. There is no file format, because
   there are no bytecode files.
 
-### 6.3 The VM **(call)**
+### 6.4 The VM **(call)**
 
 - **It runs in slices and can pause.** The VM runs instructions until the program finishes,
   needs an answer (`ask`), needs to wait (`wait`), hits an error, or has used up its slice.
@@ -251,7 +278,7 @@ the **VM** runs it.
   the top and shown as the milestone-1 R9 message ("Something went wrong inside Monsoon
   here…") with the current line. A student never sees a Rust panic.
 
-### 6.4 Values
+### 6.5 Values
 
 - A number is a 64-bit float, the same as milestone 1. Comparisons, whole-number checks and
   display follow the milestone-1 rules exactly:
@@ -270,7 +297,7 @@ the **VM** runs it.
   be put inside itself." This closes milestone-1 minor M3 and stops reference cycles.
   **(call)**
 
-### 6.5 Hosts
+### 6.6 Hosts
 
 The VM only talks to a small `Host` interface: show a line, ask for a line (or report that
 input has ended), sleep. The terminal host uses standard input and output, and tests use a
@@ -279,7 +306,8 @@ The compiler and VM core never touch files, the terminal or the clock directly.
 
 ## 7. The reference, and every difference from milestone 1
 
-**The reference is the TypeScript code on `main`**, not the plan's error catalogue. Where
+**The reference is the TypeScript code after step 0** (the `print` and `else` change,
+section 6.2), not the plan's error catalogue. Where
 the two differ, the code wins, because milestone-1 rulings and fixes changed messages after
 the catalogue was written. Rust copies the code's behaviour and messages exactly,
 including known small issues such as `round -2.5` and the missing single-quote hint. The
@@ -297,7 +325,7 @@ rule is parity first, improvements after the switch, as separate work. **(call)*
 | D6 | Showing or comparing a very deeply nested list gives R8 | Shown and compared without recursion. Output is the same as milestone 1 wherever milestone 1 works. **(call)** |
 | D7 | `wait` with a huge number of seconds prints a Node warning and skips the wait | It waits. **(call)** |
 | D8 | Ctrl+C stops the program and exits with code 0 | The operating system's default: the program ends, with exit code 130 on Mac and Linux and Windows' own code on Windows. Beginners don't see exit codes, and this needs no signal-handling code. **(call)** |
-| D9 | Runaway recursion ends with R8 at about 9,000 calls | R8 at 10,000 calls (section 6.3) **(call)** |
+| D9 | Runaway recursion ends with R8 at about 9,000 calls | R8 at 10,000 calls (section 6.4) **(call)** |
 
 D4 and D5 limit how deep the syntax tree can go, so the parser, checker and bytecode
 compiler can safely use recursion, and a Rust stack overflow can't happen anywhere.
@@ -362,6 +390,9 @@ When the Rust version passes everything (section 9), the TypeScript side is remo
 ## 10. Settled with Sambit
 
 - **Names** use English letters only (section 6.1). **(owner)**
+- **Words:** `print` replaces `show`, and `else` replaces `otherwise` (section 6.2).
+  **(owner)**
+- **No Hindi** anywhere in the project (section 6.1). **(owner)**
 - **GitHub before 0.1.0:** the builder may push a work branch (`rust-vm`, never `main`)
   to `Sambit1110/monsoon`, and create test pre-releases named `0.1.0-test.N` to run the
   Windows, Linux and installer tests. Test pre-releases are marked as pre-releases, never
@@ -370,6 +401,10 @@ When the Rust version passes everything (section 9), the TypeScript side is remo
 
 ## 11. Order of work
 
+0. In the TypeScript version: `print` replaces `show` and `else` replaces `otherwise`,
+   with every message, habit, suggestion, example, test and the README updated (section
+   6.2), and the `namaste` example replaced by `weather.mon` (section 6.1). All tests
+   pass.
 1. Rust front end (tokenizer, habits, parser, checker) with every error message identical.
 2. Bytecode, the bytecode compiler and the VM. All golden examples pass.
 3. The `monsoon` program: `run`, `check`, `bytecode`, version and usage.
