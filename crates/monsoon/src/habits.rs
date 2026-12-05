@@ -61,10 +61,13 @@ fn is_name_start(c: char) -> bool {
     c.is_alphabetic()
 }
 
+/// Combining marks (accents and the like) that may follow a letter.
+pub(crate) fn is_combining_mark(c: char) -> bool {
+    matches!(c as u32, 0x300..=0x36F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
+}
+
 fn is_name_cont(c: char) -> bool {
-    c.is_alphanumeric()
-        || c == '_'
-        || matches!(c as u32, 0x300..=0x36F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
+    c.is_alphanumeric() || c == '_' || is_combining_mark(c)
 }
 
 /// End of a NAME starting at `i`, if there is one.
