@@ -10,7 +10,7 @@ use crate::tokens::{GAME_WORDS, Token, TokenKind};
 const MAX_BRACKETS: usize = 100;
 /// How many blocks may be open at once (D5).
 const MAX_BLOCKS: usize = 100;
-/// How many tree levels one expression may have (D11).
+/// How deep an expression tree may be (D11), and how deep the parser's own recursion may go.
 const MAX_EXPR_DEPTH: usize = 200;
 
 const TOO_MANY_BRACKETS: &str =
@@ -530,78 +530,93 @@ impl Parser<'_> {
     }
 
     fn comma_list(&mut self) -> PResult<Vec<Expr>> {
-        let mut items = vec![self.expr()?];
+        Ok(self.comma_list_d()?.0)
+    }
+
+    /// The items and the depth of the deepest one.
+    fn comma_list_d(&mut self) -> PResult<(Vec<Expr>, usize)> {
+        let (first, mut deepest) = self.expr_d()?;
+        let mut items = vec![first];
         while self.is_symbol(",") {
             self.next();
-            items.push(self.expr()?);
+            let (item, d) = self.expr_d()?;
+            deepest = deepest.max(d);
+            items.push(item);
         }
-        Ok(items)
+        Ok((items, deepest))
     }
 
     // ---- expressions ----
+    //
+    // Every parsing function below also returns the depth of the tree it built:
+    // a leaf is depth 1 and a node is 1 + the deepest child, so `1 + 1 + 1`
+    // (2 operators) has depth 3. A tree deeper than 200 fails (D11), so the
+    // checker and compiler can walk any tree the parser hands them.
+    // `expr_depth` separately bounds the parser's own recursion.
 
     fn expr(&mut self) -> PResult<Expr> {
+        Ok(self.expr_d()?.0)
+    }
+
+    fn additive(&mut self) -> PResult<Expr> {
+        Ok(self.additive_d()?.0)
+    }
+
+    /// Build a node of the given depth, failing if the tree is too deep.
+    fn node(&self, line: usize, kind: ExprKind, depth: usize) -> PResult<(Expr, usize)> {
+        if depth > MAX_EXPR_DEPTH {
+            return Err(MonsoonError::new(line, TOO_COMPLICATED));
+        }
+        Ok((Expr { line, kind }, depth))
+    }
+
+    fn expr_d(&mut self) -> PResult<(Expr, usize)> {
         self.or()
     }
 
-    fn or(&mut self) -> PResult<Expr> {
-        let mut left = self.and()?;
-        let mut levels = 0;
+    fn or(&mut self) -> PResult<(Expr, usize)> {
+        let (mut left, mut ld) = self.and()?;
         while self.is_word("or") {
             let line = self.next().line;
-            self.deeper()?;
-            levels += 1;
-            let right = self.and()?;
-            left = Expr {
-                line,
-                kind: ExprKind::Logic {
-                    op: LogicOp::Or,
-                    left: bx(left),
-                    right: bx(right),
-                },
+            let (right, rd) = self.and()?;
+            let kind = ExprKind::Logic {
+                op: LogicOp::Or,
+                left: bx(left),
+                right: bx(right),
             };
+            (left, ld) = self.node(line, kind, 1 + ld.max(rd))?;
         }
-        self.shallower(levels);
-        Ok(left)
+        Ok((left, ld))
     }
 
-    fn and(&mut self) -> PResult<Expr> {
-        let mut left = self.not()?;
-        let mut levels = 0;
+    fn and(&mut self) -> PResult<(Expr, usize)> {
+        let (mut left, mut ld) = self.not()?;
         while self.is_word("and") {
             let line = self.next().line;
-            self.deeper()?;
-            levels += 1;
-            let right = self.not()?;
-            left = Expr {
-                line,
-                kind: ExprKind::Logic {
-                    op: LogicOp::And,
-                    left: bx(left),
-                    right: bx(right),
-                },
+            let (right, rd) = self.not()?;
+            let kind = ExprKind::Logic {
+                op: LogicOp::And,
+                left: bx(left),
+                right: bx(right),
             };
+            (left, ld) = self.node(line, kind, 1 + ld.max(rd))?;
         }
-        self.shallower(levels);
-        Ok(left)
+        Ok((left, ld))
     }
 
-    fn not(&mut self) -> PResult<Expr> {
+    fn not(&mut self) -> PResult<(Expr, usize)> {
         if self.is_word("not") {
             let line = self.next().line;
             self.deeper()?;
-            let value = self.not()?;
+            let (value, d) = self.not()?;
             self.shallower(1);
-            return Ok(Expr {
-                line,
-                kind: ExprKind::Not(bx(value)),
-            });
+            return self.node(line, ExprKind::Not(bx(value)), 1 + d);
         }
         self.comparison()
     }
 
-    fn comparison(&mut self) -> PResult<Expr> {
-        let left = self.additive()?;
+    fn comparison(&mut self) -> PResult<(Expr, usize)> {
+        let (left, ld) = self.additive_d()?;
         let line = self.peek().line;
         let op = if self.eat_word("contains") {
             CompareOp::Contains
@@ -624,19 +639,15 @@ impl Parser<'_> {
                 CompareOp::Is
             }
         } else {
-            return Ok(left);
+            return Ok((left, ld));
         };
-        self.deeper()?;
-        let right = self.additive()?;
-        self.shallower(1);
-        Ok(Expr {
-            line,
-            kind: ExprKind::Compare {
-                op,
-                left: bx(left),
-                right: bx(right),
-            },
-        })
+        let (right, rd) = self.additive_d()?;
+        let kind = ExprKind::Compare {
+            op,
+            left: bx(left),
+            right: bx(right),
+        };
+        self.node(line, kind, 1 + ld.max(rd))
     }
 
     fn than(&mut self, op: CompareOp) -> PResult<CompareOp> {
@@ -646,111 +657,85 @@ impl Parser<'_> {
         Ok(op)
     }
 
-    fn additive(&mut self) -> PResult<Expr> {
-        let mut left = self.multiplicative()?;
-        let mut levels = 0;
+    fn additive_d(&mut self) -> PResult<(Expr, usize)> {
+        let (mut left, mut ld) = self.multiplicative()?;
         while self.is_symbol("+") || self.is_symbol("-") {
             let t = self.next();
-            self.deeper()?;
-            levels += 1;
-            let right = self.multiplicative()?;
+            let (right, rd) = self.multiplicative()?;
             let op = if t.value == "+" {
                 BinOp::Add
             } else {
                 BinOp::Sub
             };
-            left = Expr {
-                line: t.line,
-                kind: ExprKind::Binary {
-                    op,
-                    left: bx(left),
-                    right: bx(right),
-                },
+            let kind = ExprKind::Binary {
+                op,
+                left: bx(left),
+                right: bx(right),
             };
+            (left, ld) = self.node(t.line, kind, 1 + ld.max(rd))?;
         }
-        self.shallower(levels);
-        Ok(left)
+        Ok((left, ld))
     }
 
-    fn multiplicative(&mut self) -> PResult<Expr> {
-        let mut left = self.unary()?;
-        let mut levels = 0;
+    fn multiplicative(&mut self) -> PResult<(Expr, usize)> {
+        let (mut left, mut ld) = self.unary()?;
         while self.is_symbol("*") || self.is_symbol("/") {
             let t = self.next();
-            self.deeper()?;
-            levels += 1;
-            let right = self.unary()?;
+            let (right, rd) = self.unary()?;
             let op = if t.value == "*" {
                 BinOp::Mul
             } else {
                 BinOp::Div
             };
-            left = Expr {
-                line: t.line,
-                kind: ExprKind::Binary {
-                    op,
-                    left: bx(left),
-                    right: bx(right),
-                },
+            let kind = ExprKind::Binary {
+                op,
+                left: bx(left),
+                right: bx(right),
             };
+            (left, ld) = self.node(t.line, kind, 1 + ld.max(rd))?;
         }
-        self.shallower(levels);
-        Ok(left)
+        Ok((left, ld))
     }
 
-    fn unary(&mut self) -> PResult<Expr> {
+    fn unary(&mut self) -> PResult<(Expr, usize)> {
         if self.is_symbol("-") {
             let line = self.next().line;
             self.deeper()?;
-            let value = self.unary()?;
+            let (value, d) = self.unary()?;
             self.shallower(1);
-            return Ok(Expr {
-                line,
-                kind: ExprKind::Neg(bx(value)),
-            });
+            return self.node(line, ExprKind::Neg(bx(value)), 1 + d);
         }
         self.primary()
     }
 
-    fn primary(&mut self) -> PResult<Expr> {
+    fn primary(&mut self) -> PResult<(Expr, usize)> {
         let t = self.peek().clone();
         let line = t.line;
         match t.kind {
             TokenKind::Number => {
                 self.next();
                 match t.value.parse::<f64>() {
-                    Ok(n) if n.is_finite() => Ok(Expr {
-                        line,
-                        kind: ExprKind::Num(n),
-                    }),
+                    Ok(n) if n.is_finite() => self.node(line, ExprKind::Num(n), 1),
                     _ => Err(MonsoonError::new(line, TOO_BIG)),
                 }
             }
             TokenKind::Text => {
                 self.next();
-                Ok(Expr {
-                    line,
-                    kind: ExprKind::Text(t.value),
-                })
+                self.node(line, ExprKind::Text(t.value), 1)
             }
             TokenKind::Name => {
                 self.next();
                 if self.eat_word("with") {
                     self.deeper()?;
-                    let args = self.comma_list()?;
+                    let (args, d) = self.comma_list_d()?;
                     self.shallower(1);
-                    return Ok(Expr {
-                        line,
-                        kind: ExprKind::CallExpr {
-                            name: t.value,
-                            args,
-                        },
-                    });
+                    let kind = ExprKind::CallExpr {
+                        name: t.value,
+                        args,
+                    };
+                    return self.node(line, kind, 1 + d);
                 }
-                Ok(Expr {
-                    line,
-                    kind: ExprKind::Name(t.value),
-                })
+                self.node(line, ExprKind::Name(t.value), 1)
             }
             TokenKind::Symbol if t.value == "(" => {
                 if self.brackets >= MAX_BRACKETS {
@@ -758,13 +743,11 @@ impl Parser<'_> {
                 }
                 self.next();
                 self.brackets += 1;
-                self.deeper()?;
-                let inner = self.expr()?;
+                let inner = self.expr_d()?;
                 if !self.is_symbol(")") {
                     return Err(self.not_understood());
                 }
                 self.next();
-                self.shallower(1);
                 self.brackets -= 1;
                 Ok(inner)
             }
@@ -773,64 +756,72 @@ impl Parser<'_> {
         }
     }
 
-    fn word_expr(&mut self, t: &Token) -> PResult<Expr> {
+    fn word_expr(&mut self, t: &Token) -> PResult<(Expr, usize)> {
         let line = t.line;
         if GAME_WORDS.contains(&t.value.as_str()) {
             return Err(self.game_word(t));
         }
-        let kind = match t.value.as_str() {
+        let (kind, d) = match t.value.as_str() {
             "yes" | "no" => {
                 self.next();
-                ExprKind::Bool(t.value == "yes")
+                (ExprKind::Bool(t.value == "yes"), 0)
             }
             "ask" => {
                 self.next();
                 self.deeper()?;
-                let prompt = self.additive()?;
+                let (prompt, d) = self.additive_d()?;
                 self.shallower(1);
-                ExprKind::Ask(bx(prompt))
+                (ExprKind::Ask(bx(prompt)), d)
             }
             "random" => {
                 self.next();
                 self.deeper()?;
-                let kind = if self.eat_word("item") {
+                let r = if self.eat_word("item") {
                     if !self.eat_word("of") {
                         return Err(self.not_understood());
                     }
-                    ExprKind::RandomItem(bx(self.primary()?))
+                    let (list, d) = self.primary()?;
+                    (ExprKind::RandomItem(bx(list)), d)
                 } else {
-                    let from = self.additive()?;
+                    let (from, fd) = self.additive_d()?;
                     if !self.eat_word("to") {
                         return Err(self.not_understood());
                     }
-                    ExprKind::Random {
-                        from: bx(from),
-                        to: bx(self.additive()?),
-                    }
+                    let (to, td) = self.additive_d()?;
+                    (
+                        ExprKind::Random {
+                            from: bx(from),
+                            to: bx(to),
+                        },
+                        fd.max(td),
+                    )
                 };
                 self.shallower(1);
-                kind
+                r
             }
             "round" => {
                 self.next();
                 self.deeper()?;
-                let value = self.primary()?;
+                let (value, d) = self.primary()?;
                 self.shallower(1);
-                ExprKind::Round(bx(value))
+                (ExprKind::Round(bx(value)), d)
             }
             "item" => {
                 self.next();
                 self.deeper()?;
-                let index = self.additive()?;
+                let (index, id) = self.additive_d()?;
                 if !self.eat_word("of") {
                     return Err(self.not_understood());
                 }
-                let list = self.additive()?;
+                let (list, ld) = self.additive_d()?;
                 self.shallower(1);
-                ExprKind::Item {
-                    index: bx(index),
-                    list: bx(list),
-                }
+                (
+                    ExprKind::Item {
+                        index: bx(index),
+                        list: bx(list),
+                    },
+                    id.max(ld),
+                )
             }
             "length" => {
                 self.next();
@@ -838,23 +829,23 @@ impl Parser<'_> {
                     return Err(self.not_understood());
                 }
                 self.deeper()?;
-                let value = self.primary()?;
+                let (value, d) = self.primary()?;
                 self.shallower(1);
-                ExprKind::Length(bx(value))
+                (ExprKind::Length(bx(value)), d)
             }
             "list" => {
                 self.next();
                 if self.at_line_end() || self.is_symbol(")") {
-                    ExprKind::ListLit(Vec::new())
+                    (ExprKind::ListLit(Vec::new()), 0)
                 } else {
                     self.deeper()?;
-                    let items = self.comma_list()?;
+                    let (items, d) = self.comma_list_d()?;
                     self.shallower(1);
-                    ExprKind::ListLit(items)
+                    (ExprKind::ListLit(items), d)
                 }
             }
             _ => return Err(self.not_understood_at(self.index(0))),
         };
-        Ok(Expr { line, kind })
+        self.node(line, kind, 1 + d)
     }
 }

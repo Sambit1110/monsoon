@@ -514,3 +514,36 @@ fn long_chains_are_fine_up_to_the_limit() {
         msg
     );
 }
+
+// A leaf is depth 1; a node is 1 + its deepest child. `1 + 1 ...` with k
+// operators has depth k + 1, so 199 operators is depth 200 (fine), 200 is not.
+#[test]
+fn tree_depth_is_bounded_exactly() {
+    let msg = "This line is too long and complicated for Monsoon. Split it into smaller steps.";
+    assert!(parse(&format!("print 1{}", " + 1".repeat(199))).is_ok());
+    assert_eq!(
+        err_of(parse(&format!("print 1{}", " + 1".repeat(200)))).1,
+        msg
+    );
+}
+
+#[test]
+fn chains_at_different_levels_add_up() {
+    let src = format!("print 1{}{}", " * 1".repeat(150), " + 1".repeat(100));
+    assert_eq!(
+        err_of(parse(&src)).1,
+        "This line is too long and complicated for Monsoon. Split it into smaller steps."
+    );
+}
+
+#[test]
+fn brackets_around_chains_add_up() {
+    let mut s = "a".to_string();
+    for _ in 0..100 {
+        s = format!("({s}{})", " + a".repeat(100));
+    }
+    assert_eq!(
+        err_of(parse(&format!("print {s}"))).1,
+        "This line is too long and complicated for Monsoon. Split it into smaller steps."
+    );
+}
