@@ -3,6 +3,7 @@ pub mod checker;
 pub mod compile;
 pub mod errors;
 pub mod habits;
+pub mod ops;
 pub mod parser;
 pub mod suggest;
 pub mod tokenizer;

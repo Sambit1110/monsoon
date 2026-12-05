@@ -1,0 +1,311 @@
+//! What each Monsoon operation does at run time, and the message when it can't.
+
+use crate::errors::{MonsoonError, TOO_BIG};
+use crate::value::{List, Value, format_value, same, tidy_number};
+use unicode_segmentation::UnicodeSegmentation;
+
+pub const LIST_IN_ITSELF: &str = "A list can't be put inside itself.";
+
+type Res<T> = Result<T, MonsoonError>;
+
+fn fail<T>(line: usize, message: impl Into<String>) -> Res<T> {
+    Err(MonsoonError::new(line, message))
+}
+
+/// The whole number a value shows as (so 3.0000000000000004 counts as 3).
+fn whole(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(x) => {
+            let t = tidy_number(*x);
+            (t.is_finite() && t.fract() == 0.0).then_some(t)
+        }
+        _ => None,
+    }
+}
+
+fn plain(s: &str) -> String {
+    s.trim().to_lowercase()
+}
+
+/// How a list is named in a message: its name in backticks, or "This list".
+fn named(label: Option<&str>) -> String {
+    match label {
+        Some(l) => format!("`{l}`"),
+        None => "This list".to_string(),
+    }
+}
+
+fn plural(n: usize, word: &str) -> String {
+    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+}
+
+fn quoted(v: &Value) -> String {
+    match v {
+        Value::Text(s) => format!("\"{s}\""),
+        other => format_value(other),
+    }
+}
+
+fn need_list<'a>(op: &str, v: &'a Value, line: usize, label: Option<&str>) -> Res<&'a List> {
+    match v {
+        Value::List(l) => Ok(l),
+        _ => {
+            let who = label.map_or("this".to_string(), |l| format!("`{l}`"));
+            fail(line, format!("`{op}` needs a list, but {who} isn't one."))
+        }
+    }
+}
+
+fn numbers(op: &str, a: &Value, b: &Value, line: usize) -> Res<(f64, f64)> {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => Ok((*x, *y)),
+        _ => fail(line, format!("`{op}` only works with numbers.")),
+    }
+}
+
+fn compare(op: &str, a: &Value, b: &Value, line: usize) -> Res<(f64, f64)> {
+    numbers(op, a, b, line).map(|(x, y)| (tidy_number(x), tidy_number(y)))
+}
+
+fn finite(x: f64, line: usize) -> Res<Value> {
+    if x.is_finite() {
+        Ok(Value::Number(x))
+    } else {
+        fail(line, TOO_BIG)
+    }
+}
+
+pub fn add(a: &Value, b: &Value, line: usize) -> Res<Value> {
+    if matches!(a, Value::List(_)) || matches!(b, Value::List(_)) {
+        return fail(
+            line,
+            "`+` can't join a list. To put something in a list, use `add`.",
+        );
+    }
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => finite(x + y, line),
+        (Value::Text(_), _) | (_, Value::Text(_)) => Ok(Value::Text(
+            format!("{}{}", format_value(a), format_value(b)).into(),
+        )),
+        _ => fail(line, "`+` only works with numbers."),
+    }
+}
+
+pub fn sub(a: &Value, b: &Value, line: usize) -> Res<Value> {
+    let (x, y) = numbers("-", a, b, line)?;
+    finite(x - y, line)
+}
+
+pub fn mul(a: &Value, b: &Value, line: usize) -> Res<Value> {
+    let (x, y) = numbers("*", a, b, line)?;
+    finite(x * y, line)
+}
+
+pub fn div(a: &Value, b: &Value, line: usize) -> Res<Value> {
+    let (x, y) = numbers("/", a, b, line)?;
+    if y == 0.0 {
+        return fail(line, "You can't divide by zero.");
+    }
+    finite(x / y, line)
+}
+
+pub fn neg(a: &Value, line: usize) -> Res<Value> {
+    match a {
+        Value::Number(x) => Ok(Value::Number(-x)),
+        _ => fail(line, "`-` only works with numbers."),
+    }
+}
+
+pub fn is(a: &Value, b: &Value) -> bool {
+    same(a, b)
+}
+
+pub fn is_not(a: &Value, b: &Value) -> bool {
+    !same(a, b)
+}
+
+pub fn more(a: &Value, b: &Value, line: usize) -> Res<bool> {
+    compare("is more than", a, b, line).map(|(x, y)| x > y)
+}
+
+pub fn less(a: &Value, b: &Value, line: usize) -> Res<bool> {
+    compare("is less than", a, b, line).map(|(x, y)| x < y)
+}
+
+pub fn at_least(a: &Value, b: &Value, line: usize) -> Res<bool> {
+    compare("is at least", a, b, line).map(|(x, y)| x >= y)
+}
+
+pub fn at_most(a: &Value, b: &Value, line: usize) -> Res<bool> {
+    compare("is at most", a, b, line).map(|(x, y)| x <= y)
+}
+
+pub fn contains(a: &Value, b: &Value, line: usize) -> Res<bool> {
+    match a {
+        Value::List(l) => Ok(l.items().iter().any(|x| same(x, b))),
+        Value::Text(s) => Ok(plain(s).contains(&plain(&format_value(b)))),
+        _ => fail(line, "`contains` only works with text and lists."),
+    }
+}
+
+pub fn yes_no(v: &Value, keyword: &str, line: usize) -> Res<bool> {
+    match v {
+        Value::Bool(b) => Ok(*b),
+        _ => fail(
+            line,
+            format!("`{keyword}` needs a check that is yes or no, like `score is 5`."),
+        ),
+    }
+}
+
+pub fn item(list: &Value, index: &Value, line: usize, label: Option<&str>) -> Res<Value> {
+    let l = need_list("item … of", list, line, label)?;
+    let items = l.items();
+    if let Some(n) = whole(index)
+        && n >= 1.0
+        && n <= items.len() as f64
+    {
+        return Ok(items[n as usize - 1].clone());
+    }
+    fail(
+        line,
+        format!(
+            "{} has {}, so there is no item {}.",
+            named(label),
+            plural(items.len(), "item"),
+            format_value(index)
+        ),
+    )
+}
+
+pub fn length(v: &Value, line: usize) -> Res<f64> {
+    match v {
+        Value::List(l) => Ok(l.items().len() as f64),
+        Value::Text(s) => Ok(s.graphemes(true).count() as f64),
+        _ => fail(line, "`length of` only works with text and lists."),
+    }
+}
+
+/// True when `target` is `value` or is reachable from it through nested lists.
+fn reaches(value: &Value, target: &List) -> bool {
+    let mut stack: Vec<List> = Vec::new();
+    let mut seen: Vec<List> = Vec::new();
+    if let Value::List(l) = value {
+        stack.push(l.clone());
+    }
+    while let Some(l) = stack.pop() {
+        if l.ptr_eq(target) {
+            return true;
+        }
+        if seen.iter().any(|s| s.ptr_eq(&l)) {
+            continue;
+        }
+        for inner in l.items().iter() {
+            if let Value::List(i) = inner {
+                stack.push(i.clone());
+            }
+        }
+        seen.push(l);
+    }
+    false
+}
+
+pub fn list_add(value: &Value, list: &Value, line: usize, label: Option<&str>) -> Res<()> {
+    let l = need_list("add … to", list, line, label)?;
+    if reaches(value, l) {
+        return fail(line, LIST_IN_ITSELF);
+    }
+    l.push(value.clone());
+    Ok(())
+}
+
+pub fn list_remove(value: &Value, list: &Value, line: usize, label: Option<&str>) -> Res<()> {
+    let l = need_list("remove … from", list, line, label)?;
+    // The borrow ends with this statement, before the list is changed.
+    let found = l.items().iter().position(|x| same(x, value));
+    match found {
+        Some(i) => {
+            l.remove_at(i);
+            Ok(())
+        }
+        None => fail(
+            line,
+            format!(
+                "{} doesn't have {} in it, so it can't be removed.",
+                named(label),
+                quoted(value)
+            ),
+        ),
+    }
+}
+
+pub fn iter_snapshot(list: &Value, line: usize, label: Option<&str>) -> Res<Vec<Value>> {
+    let l = need_list("for each … in", list, line, label)?;
+    let items = l.items().clone();
+    Ok(items)
+}
+
+pub fn random(a: &Value, b: &Value, line: usize, r: f64) -> Res<f64> {
+    let (Some(x), Some(y)) = (whole(a), whole(b)) else {
+        return fail(
+            line,
+            "`random` needs two whole numbers, like `random 1 to 10`.",
+        );
+    };
+    let (lo, hi) = (x.min(y), x.max(y));
+    Ok(lo + (r * (hi - lo + 1.0)).floor())
+}
+
+pub fn random_item(list: &Value, line: usize, label: Option<&str>, r: f64) -> Res<Value> {
+    let l = need_list("random item of", list, line, label)?;
+    let items = l.items();
+    if items.is_empty() {
+        return fail(
+            line,
+            format!("{} has 0 items, so there is no item 1.", named(label)),
+        );
+    }
+    let i = ((r * items.len() as f64).floor() as usize).min(items.len() - 1);
+    Ok(items[i].clone())
+}
+
+/// JavaScript's `Math.round`: halves go up.
+pub fn round(v: &Value, line: usize) -> Res<f64> {
+    match v {
+        Value::Number(x) => {
+            let f = x.floor();
+            Ok(if x - f >= 0.5 { f + 1.0 } else { f })
+        }
+        _ => fail(line, "`round` only works with numbers."),
+    }
+}
+
+pub fn times(n: &Value, line: usize) -> Res<f64> {
+    match whole(n) {
+        Some(c) if c >= 0.0 => Ok(c),
+        _ => fail(
+            line,
+            "`repeat` needs a whole number of times, like `repeat 3 times`.",
+        ),
+    }
+}
+
+pub fn range_bounds(from: &Value, to: &Value, line: usize) -> Res<(f64, f64)> {
+    match (whole(from), whole(to)) {
+        (Some(a), Some(b)) => Ok((a, b)),
+        _ => fail(
+            line,
+            "`for each … from` needs whole numbers, like `for each n from 1 to 10`.",
+        ),
+    }
+}
+
+pub fn wait_seconds(v: &Value, line: usize) -> Res<f64> {
+    match v {
+        Value::Number(x) if *x >= 0.0 => Ok(*x),
+        _ => fail(
+            line,
+            "`wait` needs a number of seconds, like `wait 1 second`.",
+        ),
+    }
+}
