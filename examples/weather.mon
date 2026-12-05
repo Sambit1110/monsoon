@@ -1,0 +1,7 @@
+# Text can hold any letters and emoji
+sky = ask "Is it rainy or sunny?"
+if sky is "rainy"
+    print "Take an umbrella ☔"
+else
+    print "Wear a cap 😎"
+print "An emoji counts as " + length of "☔" + " letter"
