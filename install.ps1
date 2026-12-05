@@ -37,7 +37,7 @@ function Install-Monsoon {
 
   $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
   if (-not $userPath) { $userPath = '' }
-  $parts = $userPath -split ';' | Where-Object { $_ }
+  $parts = @($userPath -split ';' | Where-Object { $_ })
   if ($parts -notcontains $binDir) {
     $newPath = (($parts + $binDir) -join ';')
     [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')

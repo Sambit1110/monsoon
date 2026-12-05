@@ -54,6 +54,16 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: Compress-Archive -Path "target/${{ matrix.target }}/release/monsoon.exe" -DestinationPath "monsoon-$env:TAG-${{ matrix.target }}.zip"
+      - name: Check the Windows exe has no VC++ runtime dependency
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe | Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
+          $deps = & $dumpbin.FullName /dependents "target/${{ matrix.target }}/release/monsoon.exe"
+          $deps
+          if ($deps -match 'VCRUNTIME|MSVCP|api-ms-win-crt') { throw "monsoon.exe depends on the VC++ runtime" }
       - uses: actions/upload-artifact@v4
         with:
           name: monsoon-${{ matrix.target }}
@@ -105,7 +115,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $single = "$env:USERPROFILE\AppData\Local\Microsoft\WindowsApps"
+          [Environment]::SetEnvironmentVariable('Path', $single, 'User')
           ./install.ps1 -Version $env:TAG
+          ./install.ps1 -Version $env:TAG
+          $entries = @([Environment]::GetEnvironmentVariable('Path', 'User') -split ';' | Where-Object { $_ })
+          $bin = "$env:LOCALAPPDATA\Monsoon\bin"
+          if (@($entries | Where-Object { $_ -eq $bin }).Count -ne 1) { throw "Monsoon folder should be on the user PATH exactly once: $($entries -join '|')" }
+          if (@($entries | Where-Object { $_ -eq $single }).Count -ne 1) { throw "Original PATH entry was changed: $($entries -join '|')" }
           $exe = "$env:LOCALAPPDATA\Monsoon\bin\monsoon.exe"
           if (-not (Test-Path $exe)) { throw "monsoon.exe was not installed" }
           & $exe --version

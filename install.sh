@@ -41,16 +41,18 @@ tar -xzf "$tmp/monsoon.tar.gz" -C "$tmp" || fail "Couldn't download Monsoon. Che
 bin_dir="$HOME/.monsoon/bin"
 mkdir -p "$bin_dir" || fail "Couldn't download Monsoon. Check your internet connection and try again."
 mv -f "$tmp/monsoon" "$bin_dir/monsoon" || fail "Couldn't download Monsoon. Check your internet connection and try again."
-chmod +x "$bin_dir/monsoon"
+chmod +x "$bin_dir/monsoon" || fail "Couldn't download Monsoon. Check your internet connection and try again."
 
 path_line='export PATH="$HOME/.monsoon/bin:$PATH"'
+hint="If monsoon isn't found, add $HOME/.monsoon/bin to your PATH."
+need_hint=0
 
 add_path() {
   rc="$1"
   if [ -f "$rc" ] && grep -qF "$path_line" "$rc"; then
     return 0
   fi
-  printf '\n%s\n' "$path_line" >> "$rc"
+  printf '\n%s\n' "$path_line" >> "$rc" 2>/dev/null || need_hint=1
 }
 
 case "${SHELL:-}" in
@@ -59,13 +61,18 @@ case "${SHELL:-}" in
     ;;
   */bash)
     add_path "$HOME/.bashrc"
-    if [ -f "$HOME/.bash_profile" ]; then
+    if [ "$os" = "Darwin" ] || [ -f "$HOME/.bash_profile" ]; then
       add_path "$HOME/.bash_profile"
     fi
     ;;
   *)
     add_path "$HOME/.profile"
+    need_hint=1
     ;;
 esac
+
+if [ "$need_hint" = "1" ]; then
+  printf '%s\n' "$hint"
+fi
 
 printf 'Monsoon %s is installed. Open a new terminal and type: monsoon --version\n' "$version"
