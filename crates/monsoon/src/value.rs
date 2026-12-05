@@ -1,0 +1,242 @@
+//! Values a Monsoon program works with, and how numbers are shown and compared.
+
+use std::cell::{Ref, RefCell};
+use std::rc::Rc;
+
+#[derive(Clone, Debug)]
+pub enum Value {
+    Number(f64),
+    Text(Rc<str>),
+    Bool(bool),
+    List(List),
+}
+
+/// A shared, editable list. Clones point at the same items.
+#[derive(Clone, Debug)]
+pub struct List(Rc<RefCell<Vec<Value>>>);
+
+impl List {
+    pub fn new(items: Vec<Value>) -> List {
+        List(Rc::new(RefCell::new(items)))
+    }
+
+    pub fn ptr_eq(&self, other: &List) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
+    pub fn items(&self) -> Ref<'_, Vec<Value>> {
+        self.0.borrow()
+    }
+
+    pub fn push(&self, value: Value) {
+        self.0.borrow_mut().push(value);
+    }
+
+    /// Removes and returns the item at `index`, or `None` when there is no such item.
+    pub fn remove_at(&self, index: usize) -> Option<Value> {
+        let mut items = self.0.borrow_mut();
+        (index < items.len()).then(|| items.remove(index))
+    }
+}
+
+impl Drop for List {
+    /// Drains nested lists with a work list so a very deep list cannot overflow the stack.
+    fn drop(&mut self) {
+        if Rc::strong_count(&self.0) != 1 {
+            return;
+        }
+        let Ok(mut own) = self.0.try_borrow_mut() else {
+            return;
+        };
+        let mut work: Vec<Value> = std::mem::take(&mut *own);
+        drop(own);
+        while let Some(value) = work.pop() {
+            if let Value::List(list) = value
+                && Rc::strong_count(&list.0) == 1
+                && let Ok(mut items) = list.0.try_borrow_mut()
+            {
+                work.append(&mut items);
+            }
+            // `list` drops here with no items left, so its own Drop does nothing deep.
+        }
+    }
+}
+
+const MAX_SAFE_INTEGER: f64 = 9007199254740991.0;
+const SIGNIFICANT: usize = 10;
+
+/// Splits Rust's `{:e}` output ("d.ddde-x") into its digits and decimal exponent.
+fn split_scientific(s: &str) -> (Vec<u8>, i32) {
+    let (mantissa, exp) = s.split_once('e').unwrap_or((s, "0"));
+    let digits = mantissa
+        .bytes()
+        .filter(u8::is_ascii_digit)
+        .map(|b| b - b'0')
+        .collect();
+    (digits, exp.parse().unwrap_or(0))
+}
+
+/// Rounds to 10 significant digits, half away from zero (on the magnitude).
+/// Returns exactly 10 digits and the exponent of the first one.
+fn round_significant(mut digits: Vec<u8>, mut exp: i32) -> (Vec<u8>, i32) {
+    let round_up = digits.get(SIGNIFICANT).is_some_and(|&d| d >= 5);
+    digits.resize(SIGNIFICANT, 0);
+    if round_up {
+        let mut i = SIGNIFICANT;
+        loop {
+            if i == 0 {
+                digits.insert(0, 1);
+                digits.truncate(SIGNIFICANT);
+                exp += 1;
+                break;
+            }
+            i -= 1;
+            if digits[i] == 9 {
+                digits[i] = 0;
+            } else {
+                digits[i] += 1;
+                break;
+            }
+        }
+    }
+    (digits, exp)
+}
+
+/// A number rounded to 10 significant digits, the way the student sees it.
+pub fn tidy_number(n: f64) -> f64 {
+    if !n.is_finite() {
+        return n;
+    }
+    let (digits, exp) = split_scientific(&format!("{:.767e}", n.abs()));
+    let (digits, exp) = round_significant(digits, exp);
+    let mut text = String::new();
+    text.push((b'0' + digits[0]) as char);
+    text.push('.');
+    text.extend(digits[1..].iter().map(|d| (b'0' + d) as char));
+    text.push_str(&format!("e{exp}"));
+    let magnitude: f64 = text.parse().unwrap_or(n.abs());
+    if n.is_sign_negative() {
+        -magnitude
+    } else {
+        magnitude
+    }
+}
+
+fn format_number(n: f64) -> String {
+    if n.is_nan() {
+        return "NaN".to_string();
+    }
+    if n.is_infinite() {
+        return if n < 0.0 { "-∞" } else { "∞" }.to_string();
+    }
+    if n == 0.0 {
+        return "0".to_string();
+    }
+    let sign = if n < 0.0 { "-" } else { "" };
+    let magnitude = n.abs();
+    if magnitude.fract() == 0.0 && magnitude <= MAX_SAFE_INTEGER {
+        return format!("{sign}{}", magnitude as u64);
+    }
+    let (digits, exp) = split_scientific(&format!("{magnitude:e}"));
+    let (mut digits, exp) = round_significant(digits, exp);
+    while digits.len() > 1 && digits.last() == Some(&0) {
+        digits.pop();
+    }
+    let ch = |d: &u8| (b'0' + d) as char;
+    let mut out = String::from(sign);
+    if exp < 0 {
+        out.push_str("0.");
+        out.extend(std::iter::repeat_n('0', (-exp - 1) as usize));
+        out.extend(digits.iter().map(ch));
+    } else {
+        let int_len = exp as usize + 1;
+        for i in 0..int_len {
+            out.push(digits.get(i).map_or('0', ch));
+        }
+        if digits.len() > int_len {
+            out.push('.');
+            out.extend(digits[int_len..].iter().map(ch));
+        }
+    }
+    out
+}
+
+/// How a value looks when printed. Lists show their items joined with ", ", nested lists flattened.
+pub fn format_value(v: &Value) -> String {
+    let mut out = String::new();
+    let mut first = true;
+    let mut stack = vec![v.clone()];
+    while let Some(value) = stack.pop() {
+        match &value {
+            Value::List(list) if !list.items().is_empty() => {
+                stack.extend(list.items().iter().rev().cloned());
+                continue;
+            }
+            _ => {}
+        }
+        if !first {
+            out.push_str(", ");
+        }
+        first = false;
+        match &value {
+            Value::Number(n) => out.push_str(&format_number(*n)),
+            Value::Text(t) => out.push_str(t),
+            Value::Bool(b) => out.push_str(if *b { "yes" } else { "no" }),
+            Value::List(_) => {}
+        }
+    }
+    out
+}
+
+fn plain(text: &str) -> String {
+    text.trim().to_lowercase()
+}
+
+/// Monsoon's `is`: numbers by tidy value, text ignoring capitals and edge spaces, lists item by item.
+pub fn same(a: &Value, b: &Value) -> bool {
+    let mut stack = vec![(a.clone(), b.clone())];
+    while let Some((x, y)) = stack.pop() {
+        let equal = match (&x, &y) {
+            (Value::Number(p), Value::Number(q)) => tidy_number(*p) == tidy_number(*q),
+            (Value::Text(p), Value::Text(q)) => plain(p) == plain(q),
+            (Value::Bool(p), Value::Bool(q)) => p == q,
+            (Value::List(p), Value::List(q)) => {
+                if p.ptr_eq(q) {
+                    true
+                } else {
+                    let (pi, qi) = (p.items(), q.items());
+                    if pi.len() != qi.len() {
+                        false
+                    } else {
+                        stack.extend(pi.iter().cloned().zip(qi.iter().cloned()));
+                        true
+                    }
+                }
+            }
+            _ => false,
+        };
+        if !equal {
+            return false;
+        }
+    }
+    true
+}
+
+/// What `ask` gives back: a number when the answer looks like one, otherwise the text as typed.
+pub fn to_answer(typed: &str) -> Value {
+    let trimmed = typed.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let body = trimmed.strip_prefix('-').unwrap_or(trimmed);
+    let (whole, fraction) = match body.split_once('.') {
+        Some((w, f)) => (w, Some(f)),
+        None => (body, None),
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if digits(whole)
+        && fraction.is_none_or(digits)
+        && let Ok(x) = trimmed.parse::<f64>()
+        && x.is_finite()
+    {
+        return Value::Number(x);
+    }
+    Value::Text(typed.into())
+}
