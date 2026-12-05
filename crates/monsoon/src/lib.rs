@@ -9,6 +9,7 @@ pub mod host;
 pub mod ops;
 pub mod parser;
 pub mod suggest;
+pub mod terminal;
 pub mod tokenizer;
 pub mod tokens;
 pub mod value;
