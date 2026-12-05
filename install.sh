@@ -52,7 +52,7 @@ add_path() {
   if [ -f "$rc" ] && grep -qF "$path_line" "$rc"; then
     return 0
   fi
-  printf '\n%s\n' "$path_line" >> "$rc" 2>/dev/null || need_hint=1
+  { printf '\n%s\n' "$path_line" >> "$rc"; } 2>/dev/null || need_hint=1
 }
 
 case "${SHELL:-}" in
