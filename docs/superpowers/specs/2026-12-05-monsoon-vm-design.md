@@ -326,6 +326,9 @@ rule is parity first, improvements after the switch, as separate work. **(call)*
 | D7 | `wait` with a huge number of seconds prints a Node warning and skips the wait | It waits. **(call)** |
 | D8 | Ctrl+C stops the program and exits with code 0 | The operating system's default: the program ends, with exit code 130 on Mac and Linux and Windows' own code on Windows. Beginners don't see exit codes, and this needs no signal-handling code. **(call)** |
 | D9 | Runaway recursion ends with R8 at about 9,000 calls | R8 at 10,000 calls (section 6.4) **(call)** |
+| D10 | A file that exists but can't be read (no permission) | "Can't open <file>. Check that it's a file you're allowed to read." and exit code 1 **(call)** |
+| D11 | An expression nested very deep for reasons other than brackets (e.g. 300 terms joined by `+`, or `not not not …`) works, because JavaScript's stack is large | More than 200 levels deep: "This line is too long and complicated for Monsoon. Split it into smaller steps." **(call)** |
+| D12 | The `list[N]` habit's Try line adds 1 with JavaScript numbers, so a huge index shows in `e+` form: `scores[999999999999999999999]` gives `Try: print item 1e+21 of scores` | The Try line adds 1 with exact digits: `Try: print item 1000000000000000000000 of scores` **(call)** |
 
 D4 and D5 limit how deep the syntax tree can go, so the parser, checker and bytecode
 compiler can safely use recursion, and a Rust stack overflow can't happen anywhere.
