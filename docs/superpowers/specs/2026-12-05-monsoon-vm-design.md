@@ -79,11 +79,14 @@ native program.
 - Language: Rust, stable channel (1.100 is installed), edition 2024. **(call)**
 - No external crates in the compiler and VM, with one exception: `unicode-segmentation`,
   for counting the letters in text (section 6.4). Rust's standard library has no Unicode
-  letter-splitting tables, and `length of "नमस्ते"` must still be 3. **(call)**
+  letter-splitting tables, and an emoji like `"☔"` or `"👍🏽"` must still count as 1 letter.
+  **(call)**
 - Tests use no external crates either. The test helper reads the existing
   `examples/expected/*.json` files itself. **(call)**
-- English only: Monsoon's words stay English, and names use English letters only. Text
-  inside quotes can be any language. **(owner)**
+- English only: Monsoon's words stay English, names use English letters only, and nothing
+  Monsoon ships contains another language: examples, tests, docs and messages are all
+  English. **(owner)** Text a student types inside quotes is their own, so Monsoon doesn't
+  block any characters there, emoji included. **(call)**
 - Commits are authored by Sambit only, with no Claude attribution anywhere. **(owner)**
 - Pushing, tagging and publishing a release happen only with Sambit's go-ahead. **(owner)**
 - Licence: MIT, as now.
@@ -191,24 +194,32 @@ the **VM** runs it.
 **One deliberate change from milestone 1: names use English letters only.** **(owner)**
 - A name starts with an English letter (`a–z`, any capitals) and continues with English
   letters, digits `0–9` and `_`. Monsoon's words were already English.
-- Text inside quotes and notes can still hold any language and emoji.
+- Monsoon doesn't block any characters a student types inside quotes or in notes, emoji
+  included.
 - Habit checks (H1–H8) still run first on each line, as in milestone 1. During
   tokenizing, a non-English letter outside text and notes gets a new friendly error
-  instead of T4. For
-  `नाम = 5`, the error is: "`नाम` uses letters Monsoon doesn't allow in names. Names use
-  English letters, digits and `_`, like `score` or `player_2`." There is no `Try:` line,
-  because Monsoon can't guess an English name. **(call: wording)**
-- The `namaste` example changes to an English name, with its Hindi kept inside the text.
-  Its transcript stays the same:
+  instead of T4. For `café = 5`, the error is: "`café` uses letters Monsoon doesn't allow
+  in names. Names use English letters, digits and `_`, like `score` or `player_2`." There
+  is no `Try:` line, because Monsoon can't guess the name the student meant.
+  **(call: wording)**
+
+**No Hindi anywhere in the project.** **(owner)**
+- The `namaste` example is removed and replaced by an English example, `weather.mon`,
+  which still covers emoji in text:
 
   ```
-  name = ask "आपका नाम क्या है?"
-  show "नमस्ते, " + name + " 🌧️"
-  show "आपके नाम में " + length of name + " अक्षर हैं"
+  sky = ask "Is it rainy or sunny?"
+  if sky is "rainy"
+      show "Take an umbrella ☔"
+  otherwise
+      show "Wear a cap 😎"
+  show "An emoji counts as " + length of "☔" + " letter"
   ```
 
-- The TypeScript version is not changed to match, because it is being removed. The shared
-  examples only use English names, so both versions still pass them.
+- Every test that uses Hindi text uses English text and emoji instead.
+- The TypeScript version gets the same example swap, so the shared golden tests stay the
+  same for both. Its other Hindi tests go when TypeScript is removed. The TypeScript name
+  rule is not changed, because it is being removed.
 - This also means the tokenizer needs no Unicode letter tables.
 
 ### 6.2 The bytecode **(call; details left to the builder)**
@@ -336,7 +347,7 @@ When the Rust version passes everything (section 9), the TypeScript side is remo
   - an empty program or only notes;
   - runaway recursion (R8 on the right line);
   - deep but finite recursion within 10,000 frames still works;
-  - Hindi and emoji text display, compare and count correctly;
+  - emoji and accented letters in text display, compare and count correctly;
   - huge and tiny numbers;
   - input ending during `ask`;
   - a VM panic shown as R9.
