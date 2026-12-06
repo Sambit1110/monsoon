@@ -2,8 +2,6 @@
 
 Colours and a Run button for [Monsoon](https://github.com/Sambit1110/monsoon) programs (`.mon` files).
 
-![Monsoon logo](images/icon.png)
-
 *Screenshot coming soon: `guess-the-number.mon` open in VS Code, with the ▶ button in the top right.*
 
 ## What it does
