@@ -40,3 +40,5 @@ pub const RUNAWAY: &str = "Your program keeps using a word inside itself and nev
 pub const OUR_BUG: &str =
     "Something went wrong inside Monsoon here. This is a bug in Monsoon, not in your code.";
 pub const TOO_BIG: &str = "This number got too big for Monsoon to work with.";
+pub const TEXT_TOO_LONG: &str = "This text got too long for Monsoon to work with.";
+pub const LIST_TOO_BIG: &str = "This list got too big for Monsoon to work with.";

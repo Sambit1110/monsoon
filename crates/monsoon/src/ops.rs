@@ -1,6 +1,6 @@
 //! What each Monsoon operation does at run time, and the message when it can't.
 
-use crate::errors::{MonsoonError, TOO_BIG};
+use crate::errors::{LIST_TOO_BIG, MonsoonError, TEXT_TOO_LONG, TOO_BIG};
 use crate::value::{List, Value, format_value, same, tidy_number};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -84,9 +84,15 @@ pub fn add(a: &Value, b: &Value, line: usize) -> Res<Value> {
     }
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => finite(x + y, line),
-        (Value::Text(_), _) | (_, Value::Text(_)) => Ok(Value::Text(
-            format!("{}{}", format_value(a), format_value(b)).into(),
-        )),
+        (Value::Text(_), _) | (_, Value::Text(_)) => {
+            // Check the size first, so a huge text is never copied just to be refused.
+            if too_long(shown_len(a), shown_len(b)) {
+                return fail(line, TEXT_TOO_LONG);
+            }
+            Ok(Value::Text(
+                format!("{}{}", format_value(a), format_value(b)).into(),
+            ))
+        }
         _ => fail(line, "`+` only works with numbers."),
     }
 }
@@ -210,8 +216,33 @@ fn reaches(value: &Value, target: &List) -> bool {
     false
 }
 
+/// The longest text Monsoon will build, in bytes.
+pub const MAX_TEXT_BYTES: usize = 1 << 29;
+/// The most items Monsoon will let one list hold.
+pub const MAX_LIST_ITEMS: usize = 1 << 25;
+
+/// True when joining texts of these byte lengths would pass the cap (cannot overflow).
+pub fn too_long(left: usize, right: usize) -> bool {
+    left.checked_add(right).is_none_or(|n| n > MAX_TEXT_BYTES)
+}
+
+fn shown_len(v: &Value) -> usize {
+    match v {
+        Value::Text(s) => s.len(),
+        other => format_value(other).len(),
+    }
+}
+
+/// True when a list that already holds `len` items may not take another.
+pub fn list_is_full(len: usize) -> bool {
+    len >= MAX_LIST_ITEMS
+}
+
 pub fn list_add(value: &Value, list: &Value, line: usize, label: Option<&str>) -> Res<()> {
     let l = need_list("add … to", list, line, label)?;
+    if list_is_full(l.items().len()) {
+        return fail(line, LIST_TOO_BIG);
+    }
     if reaches(value, l) {
         return fail(line, LIST_IN_ITSELF);
     }

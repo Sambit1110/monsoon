@@ -199,7 +199,7 @@ fn add_remove_length() {
     assert_eq!(len_of(&l), 1);
     assert_eq!(as_text(item(&l, &n(1.0), 1, None).unwrap()), "b");
     assert_eq!(length(&l, 1).unwrap(), 1.0);
-    assert_eq!(length(&t("नमस्ते"), 1).unwrap(), 3.0);
+    assert_eq!(length(&t("👍🏽"), 1).unwrap(), 1.0);
     assert_eq!(length(&t("🌧️"), 1).unwrap(), 1.0);
     assert_eq!(length(&t("Asha"), 1).unwrap(), 4.0);
     assert_eq!(

@@ -5,7 +5,9 @@ mod common;
 
 use common::run_src;
 use monsoon::compile::compile;
-use monsoon::errors::{MonsoonError, OUR_BUG, RUNAWAY, TOO_BIG};
+use monsoon::errors::{LIST_TOO_BIG, MonsoonError, OUR_BUG, RUNAWAY, TEXT_TOO_LONG, TOO_BIG};
+use monsoon::ops::{MAX_LIST_ITEMS, MAX_TEXT_BYTES};
+use monsoon::value::Value;
 use monsoon::vm::RunResult;
 
 type Got = (usize, String, Option<String>);
@@ -784,4 +786,41 @@ fn d11_an_expression_nested_too_deeply_without_brackets() {
     assert_eq!(compile_says(&format!("x = {plus}")), want(1, msg, None));
     let nots = format!("x = {}yes", "not ".repeat(300));
     assert_eq!(compile_says(&nots), want(1, msg, None));
+}
+
+// D13: text and lists have a size limit, with a plain message instead of a crash.
+// The text test builds one text exactly at the cap (512 MB, once) and joins one more
+// letter; the size is checked before anything is copied. A real 2^25-item list would
+// need gigabytes, so the list test checks the boundary rule and a real add just under it.
+#[test]
+fn d13_text_that_would_pass_the_cap_is_refused_before_it_is_built() {
+    assert_eq!(
+        TEXT_TOO_LONG,
+        "This text got too long for Monsoon to work with."
+    );
+    let big = Value::Text("a".repeat(MAX_TEXT_BYTES).into());
+    let e = monsoon::ops::add(&big, &Value::Text("b".into()), 7).unwrap_err();
+    assert_eq!(
+        (e.line, e.message, e.try_instead),
+        want(7, TEXT_TOO_LONG, None)
+    );
+    let e = monsoon::ops::add(&Value::Number(1.0), &big, 3).unwrap_err();
+    assert_eq!(e.message, TEXT_TOO_LONG);
+    // Exactly at the cap is still fine, and the length check cannot overflow.
+    assert!(!monsoon::ops::too_long(MAX_TEXT_BYTES - 1, 1));
+    assert!(monsoon::ops::too_long(MAX_TEXT_BYTES, 1));
+    assert!(monsoon::ops::too_long(usize::MAX, 2));
+}
+
+#[test]
+fn d13_a_list_at_the_cap_refuses_one_more_item() {
+    assert_eq!(
+        LIST_TOO_BIG,
+        "This list got too big for Monsoon to work with."
+    );
+    assert!(!monsoon::ops::list_is_full(MAX_LIST_ITEMS - 1));
+    assert!(monsoon::ops::list_is_full(MAX_LIST_ITEMS));
+    assert!(monsoon::ops::list_is_full(usize::MAX));
+    let list = Value::List(monsoon::value::List::new(vec![Value::Number(1.0)]));
+    monsoon::ops::list_add(&Value::Number(2.0), &list, 4, Some("l")).unwrap();
 }

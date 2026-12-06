@@ -25,7 +25,7 @@ fn yes_and_no() {
 fn lists_and_text() {
     let v = Value::List(List::new(vec![text("a"), Value::Number(2.0)]));
     assert_eq!(format_value(&v), "a, 2");
-    assert_eq!(format_value(&text("नमस्ते")), "नमस्ते");
+    assert_eq!(format_value(&text("👍🏽 🌧️")), "👍🏽 🌧️");
 }
 
 #[test]
