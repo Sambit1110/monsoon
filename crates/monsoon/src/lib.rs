@@ -5,6 +5,7 @@ pub mod cli;
 pub mod compile;
 pub mod engine;
 pub mod errors;
+pub mod game;
 pub mod habits;
 pub mod host;
 pub mod ops;

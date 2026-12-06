@@ -1,0 +1,331 @@
+//! The game driver: runs a game one screen frame at a time, between the VM and the window.
+//!
+//! It never reads the clock, files or the terminal. Time comes only from each frame's
+//! `dt`, and randomness only from the boxed `random`.
+
+use crate::ast::Key;
+use crate::bytecode::{Other, Program, Trigger};
+use crate::engine::{DrawItem, Engine};
+use crate::errors::{MonsoonError, format_error};
+use crate::host::Host;
+use crate::value::Value;
+use crate::vm::{TaskId, Step, Vm};
+
+/// Instructions one task may run in one frame.
+const BUDGET: usize = 20_000;
+/// The longest a frame counts for, in seconds.
+const MAX_DT: f64 = 0.1;
+/// How often a held key fires again, in seconds.
+const KEY_REPEAT: f64 = 0.125;
+/// How long a printed line stays on screen, in seconds.
+const MESSAGE_SECONDS: f64 = 3.0;
+/// How many printed lines show on screen at once.
+const MESSAGE_LINES: usize = 3;
+const BANNER: &str = "The game has ended. Press Esc to close.";
+
+/// What the window tells the game about one frame.
+#[derive(Debug, Clone, Default)]
+pub struct FrameInput {
+    /// Seconds since the last frame.
+    pub dt: f64,
+    /// The keys held down now.
+    pub keys_down: Vec<Key>,
+    /// Mouse clicks this frame, in view pixels.
+    pub clicks: Vec<(f64, f64)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum GameState {
+    Running,
+    /// The top-level lines finished and there are no event blocks: nothing runs any more.
+    Done,
+    Stopped,
+    Failed(MonsoonError),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrameOutput {
+    pub draw: Vec<DrawItem>,
+    /// Only the lines printed in this frame.
+    pub printed: Vec<String>,
+    pub state: GameState,
+}
+
+/// One run of the top-level lines (`event: None`) or of an event block.
+struct Run {
+    id: TaskId,
+    event: Option<usize>,
+    /// The game time at which it may run again.
+    wake: f64,
+}
+
+/// What the driver remembers about one event block.
+struct EventState {
+    /// The run that has not finished yet.
+    running: Option<TaskId>,
+    /// `every`: the game time of the next firing.
+    next_due: f64,
+    /// `touches`: were they touching at the last check?
+    was_touching: bool,
+}
+
+/// The VM's host in a game: shapes, printed lines and randomness.
+struct DriverHost<'a> {
+    engine: &'a mut Engine,
+    printed: &'a mut Vec<String>,
+    random: &'a mut dyn FnMut() -> f64,
+}
+
+impl Host for DriverHost<'_> {
+    fn show(&mut self, text: &str) {
+        self.printed.push(text.to_string());
+    }
+    /// `ask` is a compile error in a game, so this is never reached.
+    fn ask(&mut self, _prompt: &str) -> Option<String> {
+        None
+    }
+    /// The driver handles `wait` itself.
+    fn sleep(&mut self, _seconds: f64) {}
+    fn random(&mut self) -> f64 {
+        (self.random)()
+    }
+    fn stage(&mut self) -> Option<&mut Engine> {
+        Some(self.engine)
+    }
+}
+
+pub struct Game<'p> {
+    program: &'p Program,
+    vm: Vm<'p>,
+    engine: Engine,
+    random: Box<dyn FnMut() -> f64>,
+    clock: f64,
+    runs: Vec<Run>,
+    events_started: bool,
+    events: Vec<EventState>,
+    /// Held keys and the game time each fires next.
+    held: Vec<(Key, f64)>,
+    /// Every line printed, with the game time it was printed.
+    log: Vec<(f64, String)>,
+    /// Set once the game is over; every later frame gives this back.
+    frozen: Option<(Vec<DrawItem>, GameState)>,
+}
+
+impl<'p> Game<'p> {
+    pub fn new(program: &'p Program, random: Box<dyn FnMut() -> f64>) -> Game<'p> {
+        Game {
+            program,
+            vm: Vm::new(program),
+            engine: Engine::new(),
+            random,
+            clock: 0.0,
+            runs: vec![Run { id: 0, event: None, wake: 0.0 }],
+            events_started: false,
+            events: program
+                .events
+                .iter()
+                .map(|_| EventState { running: None, next_due: 0.0, was_touching: false })
+                .collect(),
+            held: Vec::new(),
+            log: Vec::new(),
+            frozen: None,
+        }
+    }
+
+    /// Runs one screen frame.
+    pub fn frame(&mut self, input: &FrameInput) -> FrameOutput {
+        if let Some((draw, state)) = &self.frozen {
+            return FrameOutput { draw: draw.clone(), printed: Vec::new(), state: state.clone() };
+        }
+        let dt = if input.dt.is_nan() { 0.0 } else { input.dt.clamp(0.0, MAX_DT) };
+        self.clock += dt;
+        let mut printed = Vec::new();
+
+        if self.events_started {
+            self.fire_events(input);
+        }
+        let ended = self.run_all(&mut printed);
+        if ended.is_none() && self.events_started {
+            self.check_touches();
+        }
+
+        let state = ended.unwrap_or(if self.runs.is_empty() && !self.events_started {
+            GameState::Done
+        } else {
+            GameState::Running
+        });
+        for line in &printed {
+            self.log.push((self.clock, line.clone()));
+        }
+        let draw = self.build_draw(&state);
+        if state != GameState::Running {
+            self.frozen = Some((draw.clone(), state.clone()));
+        }
+        FrameOutput { draw, printed, state }
+    }
+
+    /// Step 3: start the event blocks whose trigger has happened.
+    fn fire_events(&mut self, input: &FrameInput) {
+        let fired_keys = self.keys_fired(&input.keys_down);
+        let clicked: Vec<_> = input.clicks.iter().filter_map(|&(x, y)| self.engine.hit(x, y)).collect();
+        for i in 0..self.program.events.len() {
+            let fire = match &self.program.events[i].trigger {
+                Trigger::Key(k) => fired_keys.contains(k),
+                Trigger::Clicked(slot) => {
+                    let id = self.thing_in(*slot);
+                    clicked.iter().any(|c| Some(*c) == id)
+                }
+                Trigger::Every(seconds) => {
+                    let state = &mut self.events[i];
+                    let due = self.clock >= state.next_due;
+                    if due {
+                        state.next_due += seconds;
+                        if state.next_due <= self.clock {
+                            state.next_due = self.clock + seconds;
+                        }
+                    }
+                    due
+                }
+                Trigger::Forever => true,
+                Trigger::Touches { .. } => false,
+            };
+            if fire {
+                self.start(i);
+            }
+        }
+    }
+
+    /// The keys that fire this frame: newly pressed, or held until a repeat is due.
+    fn keys_fired(&mut self, down: &[Key]) -> Vec<Key> {
+        self.held.retain(|(k, _)| down.contains(k));
+        let mut fired = Vec::new();
+        for &key in down {
+            match self.held.iter_mut().find(|(k, _)| *k == key) {
+                None => {
+                    self.held.push((key, self.clock + KEY_REPEAT));
+                    fired.push(key);
+                }
+                Some((_, next)) if self.clock >= *next => {
+                    *next += KEY_REPEAT;
+                    if *next <= self.clock {
+                        *next = self.clock + KEY_REPEAT;
+                    }
+                    fired.push(key);
+                }
+                Some(_) => {}
+            }
+        }
+        fired
+    }
+
+    /// Starts a new run of event `i`, unless its last run is still going.
+    fn start(&mut self, i: usize) {
+        if self.events[i].running.is_some() {
+            return;
+        }
+        let id = self.vm.start_event(i);
+        self.events[i].running = Some(id);
+        self.runs.push(Run { id, event: Some(i), wake: self.clock });
+    }
+
+    /// The shape a global holds, if it holds one.
+    fn thing_in(&self, slot: u32) -> Option<crate::engine::ThingId> {
+        match self.vm.global(slot) {
+            Some(Value::Thing(t)) => Some(t.id),
+            _ => None,
+        }
+    }
+
+    /// Step 4: run every runnable task, in the order they started.
+    /// Gives back the state if the game ended.
+    fn run_all(&mut self, printed: &mut Vec<String>) -> Option<GameState> {
+        let mut i = 0;
+        while i < self.runs.len() {
+            if self.runs[i].wake > self.clock {
+                i += 1;
+                continue;
+            }
+            let (id, event) = (self.runs[i].id, self.runs[i].event);
+            let mut host = DriverHost {
+                engine: &mut self.engine,
+                printed,
+                random: &mut *self.random,
+            };
+            let step = self.vm.run_task(id, &mut host, BUDGET);
+            if let Step::Error(e) = step {
+                return Some(GameState::Failed(e));
+            }
+            if self.vm.stopped() {
+                return Some(GameState::Stopped);
+            }
+            match step {
+                Step::Wait(seconds) => self.runs[i].wake = self.clock + seconds,
+                Step::EventDone | Step::Finished => {
+                    self.runs.remove(i);
+                    match event {
+                        Some(e) => self.events[e].running = None,
+                        None => {
+                            if self.program.events.is_empty() {
+                                return Some(GameState::Done);
+                            }
+                            self.events_started = true;
+                            for (state, ev) in self.events.iter_mut().zip(&self.program.events) {
+                                if let Trigger::Every(seconds) = ev.trigger {
+                                    state.next_due = self.clock + seconds;
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// Step 5: start each `touches` event whose shapes have just begun to touch.
+    fn check_touches(&mut self) {
+        for i in 0..self.program.events.len() {
+            let Trigger::Touches { thing, other } = &self.program.events[i].trigger else {
+                continue;
+            };
+            let touching = match self.thing_in(*thing) {
+                None => false,
+                Some(a) => match other {
+                    Other::Edge => self.engine.touching_edge(a),
+                    Other::Thing(slot) => {
+                        self.thing_in(*slot).is_some_and(|b| self.engine.touching(a, b))
+                    }
+                },
+            };
+            let began = touching && !self.events[i].was_touching;
+            self.events[i].was_touching = touching;
+            if began {
+                self.start(i);
+            }
+        }
+    }
+
+    /// Step 6: the shapes, then the printed lines, then the banner or error box.
+    fn build_draw(&self, state: &GameState) -> Vec<DrawItem> {
+        let mut draw = self.engine.draw_list();
+        let recent: Vec<String> = self
+            .log
+            .iter()
+            .filter(|(at, _)| self.clock - at < MESSAGE_SECONDS)
+            .map(|(_, line)| line.clone())
+            .collect();
+        if !recent.is_empty() {
+            let from = recent.len().saturating_sub(MESSAGE_LINES);
+            draw.push(DrawItem::Messages(recent[from..].to_vec()));
+        }
+        match state {
+            GameState::Stopped => draw.push(DrawItem::Banner(BANNER.to_string())),
+            GameState::Failed(e) => draw.push(DrawItem::ErrorBox(format_error(e))),
+            _ => {}
+        }
+        draw
+    }
+}

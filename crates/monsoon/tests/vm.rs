@@ -777,6 +777,22 @@ mod tasks {
     }
 
     #[test]
+    fn finished_event_tasks_are_not_kept() {
+        let event = chunk("event", vec![Op::EndEvent], vec![]);
+        let p = program(main_sets_zero(), vec![], vec![event], 1);
+        let mut vm = Vm::new(&p);
+        let mut host = ScriptedHost::new(&[]);
+        let mut last = 0;
+        for _ in 0..10_000 {
+            last = vm.start_event(0);
+            assert_eq!(vm.run_task(last, &mut host, 100), Step::EventDone);
+        }
+        assert!(vm.live_tasks() <= 2, "{}", vm.live_tasks());
+        assert_eq!(vm.run_task(last, &mut host, 100), Step::EventDone);
+        assert_eq!(vm.start_event(0), last + 1);
+    }
+
+    #[test]
     fn stop_in_an_event_finishes_every_task() {
         let event = chunk("event", vec![Op::Stop, Op::EndEvent], vec![]);
         let forever = chunk("other", vec![Op::Jump(0), Op::EndEvent], vec![]);

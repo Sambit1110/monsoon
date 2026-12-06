@@ -5,6 +5,7 @@ use crate::errors::{MonsoonError, OUR_BUG, RUNAWAY};
 use crate::host::Host;
 use crate::ops;
 use crate::value::{List, Value, to_answer};
+use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// The most frames (main counts as one) before a program is runaway recursion.
@@ -99,8 +100,11 @@ impl<'p> Task<'p> {
 /// A running program. Frames live on a `Vec`, never on Rust's stack.
 pub struct Vm<'p> {
     program: &'p Program,
-    /// Every task, by id. The running one is swapped out into `task` while it runs.
-    tasks: Vec<Task<'p>>,
+    /// Every live task, by id (an event run that finished is dropped). The running one is
+    /// swapped out into `task` while it runs.
+    tasks: HashMap<TaskId, Task<'p>>,
+    /// The id the next started task gets; ids are never reused.
+    next_id: TaskId,
     task: Task<'p>,
     globals: Vec<Option<Value>>,
     /// Set once a `stop` has run in any task.
@@ -121,7 +125,8 @@ impl<'p> Vm<'p> {
     pub fn new(program: &'p Program) -> Vm<'p> {
         Vm {
             program,
-            tasks: vec![Task::new(&program.main, false)],
+            tasks: HashMap::from([(0, Task::new(&program.main, false))]),
+            next_id: 1,
             task: Task::new(&program.main, false),
             globals: vec![None; program.global_names.len()],
             stopped: false,
@@ -132,8 +137,15 @@ impl<'p> Vm<'p> {
     /// Start a new run of event block `event`; its id is never reused.
     pub fn start_event(&mut self, event: usize) -> TaskId {
         let chunk = &self.program.events[event].chunk;
-        self.tasks.push(Task::new(chunk, true));
-        self.tasks.len() - 1
+        let id = self.next_id;
+        self.next_id += 1;
+        self.tasks.insert(id, Task::new(chunk, true));
+        id
+    }
+
+    /// How many tasks are still held: main, plus event runs that have not finished.
+    pub fn live_tasks(&self) -> usize {
+        self.tasks.len()
     }
 
     /// What a global holds, if it has a value.
@@ -153,27 +165,33 @@ impl<'p> Vm<'p> {
 
     /// Run `task` for at most `budget` instructions. Uses only `host.show` and `host.random`.
     pub fn run_task(&mut self, id: TaskId, host: &mut dyn Host, budget: usize) -> Step {
-        if id >= self.tasks.len() {
-            return Step::EventDone;
-        }
         if let Some(step) = &self.failed {
             return step.clone();
         }
         if self.stopped {
             return Step::Finished;
         }
-        if let Some(step) = &self.tasks[id].done {
+        // A finished or unknown event run is gone from the map.
+        let Some(held) = self.tasks.get_mut(&id) else {
+            return Step::EventDone;
+        };
+        if let Some(step) = &held.done {
             return step.clone();
         }
-        if let Some(prompt) = &self.tasks[id].asking {
+        if let Some(prompt) = &held.asking {
             return Step::Ask(prompt.clone());
         }
-        std::mem::swap(&mut self.task, &mut self.tasks[id]);
+        std::mem::swap(&mut self.task, held);
         let step = self.guarded_slice(host, budget);
-        std::mem::swap(&mut self.task, &mut self.tasks[id]);
-        let task = &mut self.tasks[id];
+        let Some(task) = self.tasks.get_mut(&id) else {
+            return step;
+        };
+        std::mem::swap(&mut self.task, task);
         match &step {
-            Step::Finished | Step::EventDone => task.done = Some(step.clone()),
+            Step::EventDone => {
+                self.tasks.remove(&id);
+            }
+            Step::Finished => task.done = Some(step.clone()),
             Step::Error(_) => self.failed = Some(step.clone()),
             Step::Ask(prompt) => task.asking = Some(prompt.clone()),
             Step::Wait(_) | Step::SliceUsed => {}
@@ -192,7 +210,9 @@ impl<'p> Vm<'p> {
     }
     /// Give the waiting `ask` its answer: a number when it looks like one, otherwise the text.
     pub fn answer(&mut self, typed: &str) {
-        let main = &mut self.tasks[0];
+        let Some(main) = self.tasks.get_mut(&0) else {
+            return;
+        };
         if main.asking.take().is_some() {
             main.stack.push(to_answer(typed));
         }
