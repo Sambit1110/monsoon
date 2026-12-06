@@ -87,8 +87,9 @@ fn run(to_window: Sender<ToWindow>, from_window: Receiver<FromWindow>) -> i32 {
 
 fn main() {
     std::panic::set_hook(Box::new(|_| {}));
-    // Try the big stack first, then the default one.
-    for stack in [Some(64 * 1024 * 1024), None] {
+    // Try the big stack first, then smaller ones, then the default.
+    const MIB: usize = 1024 * 1024;
+    for stack in [Some(64 * MIB), Some(16 * MIB), Some(8 * MIB), None] {
         let (to_window, from_worker) = mpsc::channel();
         let (to_worker, from_window) = mpsc::channel();
         let done = to_window.clone();

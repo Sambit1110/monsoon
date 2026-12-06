@@ -9,7 +9,9 @@ use crate::errors::{NO_WINDOW, WORKER_PANIC};
 use crate::game::{FrameInput, FrameOutput};
 use crate::terminal::write_stderr;
 use macroquad::prelude::*;
+use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread::JoinHandle;
 
@@ -186,18 +188,42 @@ fn clicks(lb: &Letterbox) -> Vec<(f64, f64)> {
     }
 }
 
-/// Ends the program once the worker has finished.
-fn finish(worker: JoinHandle<i32>) -> ! {
-    let code = worker.join().unwrap_or_else(|_| {
-        write_stderr(&format!("{WORKER_PANIC}\n"));
-        1
-    });
+type Worker = Rc<Cell<Option<JoinHandle<i32>>>>;
+
+/// Ends the program with the worker's exit code.
+fn finish(worker: &Worker) -> ! {
+    let code = match worker.take() {
+        Some(handle) => handle.join().unwrap_or_else(|_| {
+            write_stderr(&format!("{WORKER_PANIC}\n"));
+            1
+        }),
+        None => 1,
+    };
     std::process::exit(code);
+}
+
+/// The window could not be opened: say so plainly and stop the worker.
+fn no_window(to_worker: &Sender<FromWindow>, worker: &Worker) -> ! {
+    write_stderr(&format!("{NO_WINDOW}\n"));
+    let _ = to_worker.send(FromWindow::Quit);
+    if let Some(handle) = worker.take() {
+        let _ = handle.join();
+    }
+    std::process::exit(1);
 }
 
 fn bug_exit() -> ! {
     write_stderr(&format!("{WORKER_PANIC}\n"));
     std::process::exit(1);
+}
+
+/// Something broke in the window. Before the first frame that means the window
+/// could not open; after it, it is a bug.
+fn broke(rendered: &Cell<bool>, to_worker: &Sender<FromWindow>, worker: &Worker) -> ! {
+    if rendered.get() {
+        bug_exit()
+    }
+    no_window(to_worker, worker)
 }
 
 /// Opens the game window on the main thread and runs it until Esc or close.
@@ -208,14 +234,12 @@ pub fn open(
     from_worker: Receiver<ToWindow>,
     worker: JoinHandle<i32>,
 ) -> ! {
+    let worker: Worker = Rc::new(Cell::new(Some(worker)));
     if cfg!(target_os = "linux")
         && std::env::var_os("DISPLAY").is_none()
         && std::env::var_os("WAYLAND_DISPLAY").is_none()
     {
-        write_stderr(&format!("{NO_WINDOW}\n"));
-        let _ = to_worker.send(FromWindow::Quit);
-        let _ = worker.join();
-        std::process::exit(1);
+        no_window(&to_worker, &worker);
     }
     let conf = Conf {
         window_title: title,
@@ -224,44 +248,60 @@ pub fn open(
         window_resizable: true,
         ..Default::default()
     };
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        macroquad::Window::from_config(conf, async move {
-            prevent_quit();
-            loop {
-                let step = catch_unwind(AssertUnwindSafe(|| {
-                    if is_key_pressed(KeyCode::Escape) || is_quit_requested() {
-                        return None;
-                    }
-                    let lb = letterbox(screen_width(), screen_height());
-                    let input = FrameInput {
-                        dt: get_frame_time() as f64,
-                        keys_down: keys_down(),
-                        clicks: clicks(&lb),
-                    };
-                    Some((lb, input))
-                }));
-                let Ok(step) = step else { bug_exit() };
-                let Some((lb, input)) = step else {
-                    let _ = to_worker.send(FromWindow::Quit);
-                    finish(worker);
-                };
-                if to_worker.send(FromWindow::Frame(input)).is_err() {
-                    finish(worker);
-                }
-                match from_worker.recv() {
-                    Ok(ToWindow::Frame(output)) => {
-                        if catch_unwind(AssertUnwindSafe(|| render(&output.draw, &lb))).is_err() {
-                            bug_exit();
+    let rendered = Rc::new(Cell::new(false));
+    let outcome = {
+        let (to_worker, worker, rendered) = (to_worker.clone(), worker.clone(), rendered.clone());
+        catch_unwind(AssertUnwindSafe(|| {
+            macroquad::Window::from_config(conf, async move {
+                prevent_quit();
+                loop {
+                    let step = catch_unwind(AssertUnwindSafe(|| {
+                        if is_key_pressed(KeyCode::Escape) || is_quit_requested() {
+                            return None;
                         }
+                        let lb = letterbox(screen_width(), screen_height());
+                        let input = FrameInput {
+                            dt: get_frame_time() as f64,
+                            keys_down: keys_down(),
+                            clicks: clicks(&lb),
+                        };
+                        Some((lb, input))
+                    }));
+                    let Ok(step) = step else {
+                        broke(&rendered, &to_worker, &worker)
+                    };
+                    let Some((lb, input)) = step else {
+                        let _ = to_worker.send(FromWindow::Quit);
+                        finish(&worker);
+                    };
+                    if to_worker.send(FromWindow::Frame(input)).is_err() {
+                        finish(&worker);
                     }
-                    _ => finish(worker),
+                    match from_worker.recv() {
+                        Ok(ToWindow::Frame(output)) => {
+                            if catch_unwind(AssertUnwindSafe(|| render(&output.draw, &lb)))
+                                .is_err()
+                            {
+                                broke(&rendered, &to_worker, &worker);
+                            }
+                            rendered.set(true);
+                        }
+                        _ => finish(&worker),
+                    }
+                    next_frame().await;
                 }
-                next_frame().await;
-            }
-        });
-    }));
-    let _ = outcome;
-    bug_exit()
+            });
+        }))
+    };
+    match outcome {
+        Err(_) => broke(&rendered, &to_worker, &worker),
+        // macroquad returned on its own, like a native quit.
+        Ok(()) if rendered.get() => {
+            let _ = to_worker.send(FromWindow::Quit);
+            finish(&worker)
+        }
+        Ok(()) => no_window(&to_worker, &worker),
+    }
 }
 
 #[cfg(test)]
