@@ -5,7 +5,7 @@
 
 use crate::assets::Rgba;
 use crate::ast::Key;
-use crate::engine::{Colour, DrawItem, SoundCmd, COLUMNS, ROWS, TILE};
+use crate::engine::{Colour, DrawItem, SoundCmd, COLUMNS, MAX_SOUNDS, ROWS, TILE};
 use crate::errors::{NO_WINDOW, WORKER_PANIC};
 use crate::game::{FixedStep, FrameInput, FrameOutput, GameState, STEPS_PER_SECOND};
 use crate::terminal::write_stderr;
@@ -119,13 +119,50 @@ pub fn merge_sounds(steps: &[Vec<SoundCmd>]) -> Vec<SoundCmd> {
     for (i, cmd) in all.iter().enumerate() {
         match cmd {
             SoundCmd::Play(_) => {
-                if plays < 8 && !out.contains(cmd) {
+                if plays < MAX_SOUNDS && !out.contains(cmd) {
                     plays += 1;
                     out.push(*cmd);
                 }
             }
             _ if Some(i) == last_music => out.push(*cmd),
             _ => {}
+        }
+    }
+    out
+}
+
+/// What the speakers should do for one frame's sound commands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SoundAction {
+    Play(usize),
+    StopMusic,
+    StartMusic(usize),
+}
+
+/// Turns sound commands into actions, remembering the music that is playing in
+/// `music`. Asking for the music that already plays does nothing, so a `forever`
+/// loop with `play music` does not restart the song every frame.
+pub fn plan_sounds(music: &mut Option<usize>, cmds: &[SoundCmd]) -> Vec<SoundAction> {
+    let mut out = Vec::new();
+    for cmd in cmds {
+        match *cmd {
+            SoundCmd::Play(id) => out.push(SoundAction::Play(id.0 as usize)),
+            SoundCmd::Music(id) => {
+                let id = id.0 as usize;
+                if *music == Some(id) {
+                    continue;
+                }
+                if music.take().is_some() {
+                    out.push(SoundAction::StopMusic);
+                }
+                out.push(SoundAction::StartMusic(id));
+                *music = Some(id);
+            }
+            SoundCmd::StopMusic => {
+                if music.take().is_some() {
+                    out.push(SoundAction::StopMusic);
+                }
+            }
         }
     }
     out
@@ -162,23 +199,29 @@ impl Speakers {
     }
 
     fn act(&mut self, cmds: &[SoundCmd]) {
-        for cmd in cmds {
-            match *cmd {
-                SoundCmd::Play(id) => {
-                    let id = id.0 as usize;
+        // `plan_sounds` has already updated `self.music`, so stopping goes by the
+        // sound that was playing before this frame's commands.
+        let mut playing = self.music;
+        for action in plan_sounds(&mut self.music, cmds) {
+            match action {
+                SoundAction::Play(id) => {
                     if let Some(sound) = load_sound(&self.ctx, &self.files, &mut self.loaded, id) {
                         sound.play(&self.ctx, PlaySoundParams { looped: false, volume: 1.0 });
                     }
                 }
-                SoundCmd::Music(id) => {
-                    self.stop_music();
-                    let id = id.0 as usize;
-                    if let Some(sound) = load_sound(&self.ctx, &self.files, &mut self.loaded, id) {
-                        sound.play(&self.ctx, PlaySoundParams { looped: true, volume: 1.0 });
-                        self.music = Some(id);
+                SoundAction::StopMusic => {
+                    if let Some(id) = playing.take()
+                        && let Some(Some(sound)) = self.loaded.get(id)
+                    {
+                        sound.stop(&self.ctx);
                     }
                 }
-                SoundCmd::StopMusic => self.stop_music(),
+                SoundAction::StartMusic(id) => {
+                    if let Some(sound) = load_sound(&self.ctx, &self.files, &mut self.loaded, id) {
+                        sound.play(&self.ctx, PlaySoundParams { looped: true, volume: 1.0 });
+                    }
+                    playing = Some(id);
+                }
             }
         }
     }
@@ -467,6 +510,26 @@ mod tests {
         assert_eq!(merge_sounds(&[vec![m1], vec![a, SoundCmd::StopMusic], vec![m2]]), vec![a, m2]);
         assert_eq!(merge_sounds(&[vec![m1, SoundCmd::StopMusic]]), vec![SoundCmd::StopMusic]);
         assert!(merge_sounds(&[]).is_empty());
+    }
+
+    #[test]
+    fn music_already_playing_is_not_restarted() {
+        use crate::assets::SoundId;
+        let (a, b) = (SoundId(1), SoundId(2));
+        let mut music = None;
+        assert_eq!(plan_sounds(&mut music, &[SoundCmd::Music(a)]), vec![SoundAction::StartMusic(1)]);
+        assert_eq!(plan_sounds(&mut music, &[SoundCmd::Music(a)]), vec![]);
+        assert_eq!(plan_sounds(&mut music, &[SoundCmd::Music(a), SoundCmd::Play(b)]), vec![SoundAction::Play(2)]);
+        assert_eq!(
+            plan_sounds(&mut music, &[SoundCmd::Music(b)]),
+            vec![SoundAction::StopMusic, SoundAction::StartMusic(2)]
+        );
+        assert_eq!(plan_sounds(&mut music, &[SoundCmd::StopMusic]), vec![SoundAction::StopMusic]);
+        assert_eq!(plan_sounds(&mut music, &[SoundCmd::Music(b)]), vec![SoundAction::StartMusic(2)]);
+        assert_eq!(
+            plan_sounds(&mut music, &[SoundCmd::StopMusic, SoundCmd::Music(b)]),
+            vec![SoundAction::StopMusic, SoundAction::StartMusic(2)]
+        );
     }
 
     #[test]

@@ -171,7 +171,7 @@ const BOB_SLOT: f64 = 0.15;
 /// How far a bob lifts a character, in view pixels.
 const BOB_PIXELS: f64 = 2.0;
 /// The most `play sound` commands that go out in one frame.
-const MAX_SOUNDS: usize = 8;
+pub const MAX_SOUNDS: usize = 8;
 
 /// The shapes and the background.
 pub struct Engine {
