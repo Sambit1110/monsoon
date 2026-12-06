@@ -2,8 +2,8 @@
 
 **Status:** draft for approval · **Date:** 2026-12-05 · **Owner:** Sambit
 
-Decisions marked **(owner)** were made by Sambit in conversation. Decisions marked
-**(call)** were made by Claude while writing this document; they are proposals Sambit can
+Decisions marked **(owner)** were made by Sambit in conversation. **(call)** marks
+decisions made while writing this document; they are proposals Sambit can
 overturn.
 
 This document replaces section 7 (the compiler), section 9 (the command-line tool) and
@@ -329,6 +329,7 @@ rule is parity first, improvements after the switch, as separate work. **(call)*
 | D10 | A file that exists but can't be read (no permission) | "Can't open <file>. Check that it's a file you're allowed to read." and exit code 1 **(call)** |
 | D11 | An expression nested very deep for reasons other than brackets (e.g. 300 terms joined by `+`, or `not not not …`) works, because JavaScript's stack is large | More than 200 levels deep: "This line is too long and complicated for Monsoon. Split it into smaller steps." **(call)** |
 | D12 | The `list[N]` habit's Try line adds 1 with JavaScript numbers, so a huge index shows in `e+` form: `scores[999999999999999999999]` gives `Try: print item 1e+21 of scores` | The Try line adds 1 with exact digits: `Try: print item 1000000000000000000000 of scores` **(call)** |
+| D13 | A very long text ends with a JavaScript limit error shown as R8; a list that keeps growing exhausts memory and ends in a raw crash | Text over 2^29 bytes ends with "This text got too long for Monsoon to work with." and a list already holding 2^25 items ends with "This list got too big for Monsoon to work with.", both on the line that tried it **(call)** |
 
 D4 and D5 limit how deep the syntax tree can go, so the parser, checker and bytecode
 compiler can safely use recursion, and a Rust stack overflow can't happen anywhere.

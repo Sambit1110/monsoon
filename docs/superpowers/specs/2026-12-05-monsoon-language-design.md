@@ -2,8 +2,8 @@
 
 **Status:** draft for approval · **Date:** 2026-12-05 · **Owner:** Sambit
 
-Decisions marked **(owner)** were made by Sambit in conversation. Decisions marked
-**(call)** were made by Claude while writing this document; they are proposals Sambit can
+Decisions marked **(owner)** were made by Sambit in conversation. **(call)** marks
+decisions made while writing this document; they are proposals Sambit can
 overturn.
 
 ---
