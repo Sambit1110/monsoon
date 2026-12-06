@@ -26,24 +26,30 @@ jobs:
           fi
       - name: Build release binary
         run: cargo build --release --locked -p monsoon
+      - name: Build the window demo (links the window library)
+        run: cargo build --release --locked -p monsoon --example window_demo
       - name: Release binary is at most 15 MB
         shell: bash
         run: |
-          f=target/release/monsoon
-          if [ "$RUNNER_OS" = "Windows" ]; then f=target/release/monsoon.exe; fi
-          size=$(wc -c < "$f" | tr -d ' ')
-          echo "$f is $size bytes"
-          if [ "$size" -gt 15728640 ]; then
-            echo "Release binary is larger than 15 MB"
-            exit 1
-          fi
+          for f in target/release/monsoon target/release/examples/window_demo; do
+            if [ "$RUNNER_OS" = "Windows" ]; then f="$f.exe"; fi
+            size=$(wc -c < "$f" | tr -d ' ')
+            echo "$f is $size bytes"
+            if [ "$size" -gt 15728640 ]; then
+              echo "$f is larger than 15 MB"
+              exit 1
+            fi
+          done
       - name: Linux binary needs only the basic system libraries
         if: runner.os == 'Linux'
         run: |
-          ldd target/release/monsoon
-          bad=$(ldd target/release/monsoon | awk '{print $1}' | grep -v -E '^(linux-vdso|libc|libm|libgcc_s|libpthread|libdl|/lib.*/ld-linux|ld-linux)' || true)
-          if [ -n "$bad" ]; then
-            echo "Unexpected shared libraries:"
-            echo "$bad"
-            exit 1
-          fi
+          for f in target/release/monsoon target/release/examples/window_demo; do
+            echo "== $f"
+            ldd "$f"
+            bad=$(ldd "$f" | awk '{print $1}' | grep -v -E '^(linux-vdso|libc|libm|libgcc_s|libpthread|libdl|/lib.*/ld-linux|ld-linux)' || true)
+            if [ -n "$bad" ]; then
+              echo "Unexpected shared libraries in $f:"
+              echo "$bad"
+              exit 1
+            fi
+          done

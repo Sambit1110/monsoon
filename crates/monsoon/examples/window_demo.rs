@@ -1,18 +1,18 @@
 //! Developer-only: shows a fixed draw list in a window. Esc closes it.
 
 use macroquad::prelude::*;
-use monsoon::engine::{Colour, DrawItem};
+use monsoon::engine::{Colour, DrawItem, Engine, ShapeKind};
 use monsoon::window::{letterbox, render};
 
 #[macroquad::main("Monsoon window demo")]
 async fn main() {
-    let items = vec![
-        DrawItem::Clear(Colour::Blue),
-        DrawItem::Circle { x: 320.0, y: 240.0, diameter: 64.0, colour: Colour::Red },
-        DrawItem::Square { x: 48.0, y: 48.0, side: 32.0, colour: Colour::Green },
-        DrawItem::Text { x: 336.0, y: 64.0, height: 19.2, colour: Colour::White, text: "Hello".into() },
-        DrawItem::Messages(vec!["printed line".into()]),
-    ];
+    let mut engine = Engine::new();
+    engine.set_background(Colour::Blue);
+    engine.make(ShapeKind::Circle, Colour::Red, 2.0, 10.5, 8.0, String::new());
+    engine.make(ShapeKind::Square, Colour::Green, 1.0, 1.0, 1.0, String::new());
+    engine.make(ShapeKind::Text, Colour::White, 1.0, 10.5, 2.0, "Hello".into());
+    let mut items = engine.draw_list();
+    items.push(DrawItem::Messages(vec!["printed line".into()]));
     loop {
         if is_key_pressed(KeyCode::Escape) {
             break;
