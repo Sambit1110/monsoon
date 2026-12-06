@@ -146,6 +146,8 @@ pub struct Thing {
     /// Tiles per second, for behaviours.
     pub speed: f64,
     pub behaviour: Option<Behaviour>,
+    /// How a thing made from a group shows as text, set when it is made.
+    pub label: Option<std::rc::Rc<str>>,
 }
 
 impl Thing {
@@ -281,6 +283,7 @@ impl Engine {
             on_screen: false,
             speed: 3.0,
             behaviour: None,
+            label: None,
         };
         // Placed exactly, then kept inside the world's edges (made is not moved).
         let (hw, hh) = thing.half_extent();
@@ -325,9 +328,11 @@ impl Engine {
             Some(p) => self.make_picture(p, 1.0, x, y),
             None => self.make(ShapeKind::Square, Colour::White, 1.0, x, y, String::new()),
         };
+        let label: std::rc::Rc<str> = self.group_label(group).into();
         let t = self.thing_mut(id);
         t.group = Some(group);
         t.solid = solid;
+        t.label = Some(label);
         self.groups[group.0 as usize].members.push(id);
         self.reindex(id);
         id
@@ -345,6 +350,19 @@ impl Engine {
     /// Does the group have exactly one thing in the map?
     pub fn group_single(&self, group: GroupId) -> bool {
         self.groups[group.0 as usize].single
+    }
+
+    /// How a thing of this group shows as text: `the NAME` for a group with one tile in the map,
+    /// else `a NAME` or `an NAME`, with `_` shown as a space.
+    fn group_label(&self, group: GroupId) -> String {
+        let name = self.group_name(group).replace('_', " ");
+        if self.group_single(group) {
+            format!("the {name}")
+        } else if name.starts_with(['a', 'e', 'i', 'o', 'u']) {
+            format!("an {name}")
+        } else {
+            format!("a {name}")
+        }
     }
 
     /// How many groups there are.

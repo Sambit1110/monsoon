@@ -98,6 +98,10 @@ pub enum Op {
     SetProp(Prop),
     /// Pops a shape.
     RemoveThing,
+    /// `that coin`: pushes the thing the event is about. 0 is the trigger's first side, 1 the second.
+    That(u8),
+    /// `add coin at 7, 2`: pops y, x, then the group.
+    AddToGroup,
     /// Pops a colour.
     Background,
     /// `ground`: the constant is the picture's name or file.
@@ -274,6 +278,17 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
                 Vec::new(),
                 false,
             );
+            c.sides = match trigger {
+                EventTrigger::Touches { thing, other } => {
+                    let mut v = vec![thing.clone()];
+                    if let EventOther::Thing(o) = other {
+                        v.push(o.clone());
+                    }
+                    v
+                }
+                EventTrigger::Clicked(thing) => vec![thing.clone()],
+                _ => Vec::new(),
+            };
             c.statements(body);
             c.emit(Op::EndEvent, last_line(body));
             failed |= c.failed;
@@ -419,6 +434,8 @@ struct Compiler<'a> {
     chunk: Chunk,
     in_word: bool,
     failed: bool,
+    /// The names in an event's trigger, first side first: where `that NAME` looks.
+    sides: Vec<String>,
 }
 
 impl<'a> Compiler<'a> {
@@ -441,6 +458,7 @@ impl<'a> Compiler<'a> {
             },
             in_word,
             failed: false,
+            sides: Vec::new(),
         }
     }
 
@@ -672,6 +690,12 @@ impl<'a> Compiler<'a> {
                 self.expr(e);
                 self.emit(Op::RemoveThing, line);
             }
+            StmtKind::AddToGroup { group, x, y } => {
+                self.expr(&Expr { line, kind: ExprKind::Name(group.clone()) });
+                self.expr(x);
+                self.expr(y);
+                self.emit(Op::AddToGroup, line);
+            }
             // Event blocks are compiled into their own chunks; the checker keeps them top-level.
             StmtKind::Event { .. } => {}
         }
@@ -691,6 +715,12 @@ impl<'a> Compiler<'a> {
     fn expr(&mut self, e: &Expr) {
         let line = e.line;
         match &e.kind {
+            ExprKind::That(name) => match self.sides.iter().position(|n| n == name) {
+                Some(side) => {
+                    self.emit(Op::That(side as u8), line);
+                }
+                None => self.failed = true,
+            },
             ExprKind::Num(n) => {
                 let c = self.constant(Value::Number(*n));
                 self.emit(Op::Constant(c), line);
@@ -973,6 +1003,8 @@ fn op_text(program: &Program, chunk: &Chunk, op: &Op) -> String {
         Op::GetProp(p) => format!("get {} of", prop_word(*p)),
         Op::SetProp(p) => format!("set {} of", prop_word(*p)),
         Op::RemoveThing => "remove shape".into(),
+        Op::That(side) => format!("that (side {side})"),
+        Op::AddToGroup => "add to group".into(),
         Op::Background => "background".into(),
         Op::Ground(c) => format!("ground {}", constant_text(chunk, *c)),
         Op::MakePicture(c) => format!("make picture {}", constant_text(chunk, *c)),

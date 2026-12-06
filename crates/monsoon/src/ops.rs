@@ -3,7 +3,7 @@
 use crate::ast::{Dir, Prop};
 use crate::engine::{Colour, Engine, ShapeKind, ThingId};
 use crate::errors::{
-    LIST_TOO_BIG, MonsoonError, NEEDS_TEXT, NO_COLOUR, PICTURE_ONLY, PICTURE_RUNTIME, SIZE_POSITIVE,
+    GROUP_EMPTY, GROUP_MANY, LIST_TOO_BIG, MonsoonError, NEEDS_TEXT, NO_COLOUR, PICTURE_ONLY, PICTURE_RUNTIME, SIZE_POSITIVE,
     TEXT_ONLY, TEXT_TOO_LONG, TOO_BIG,
 };
 use crate::value::{List, Value, format_value, same, shown_len, tidy_number};
@@ -361,28 +361,66 @@ fn kind_name(v: &Value) -> &'static str {
         Value::Bool(_) => "yes/no",
         Value::List(_) => "a list",
         Value::Thing(_) => "a shape",
+        Value::Group(_) => "a group",
     }
 }
 
+/// The value for a thing, with its label.
+pub fn thing_value(stage: &Engine, id: ThingId) -> Value {
+    let t = stage.thing(id);
+    Value::Thing(crate::value::Thing { id, kind: t.kind, label: t.label.clone() })
+}
+
+/// The message for a thing that was taken out of the game.
+fn removed_message(stage: &Engine, id: ThingId) -> String {
+    let t = stage.thing(id);
+    let name = match t.group {
+        Some(g) => stage.group_name(g).to_string(),
+        None => t.kind.name().to_string(),
+    };
+    format!("That {name} has been removed from the game.")
+}
+
+fn not_a_shape<T>(word: &str, v: &Value, line: usize) -> Res<T> {
+    fail(
+        line,
+        format!(
+            "`{word}` needs a shape, like `ball = circle red`, but this is {}.",
+            kind_name(v)
+        ),
+    )
+}
+
 /// The shape a value is, or the message for a value that isn't one or was removed.
+/// A group with one thing in it is that thing; a group with more or none is an error.
 fn shape_of(word: &str, v: &Value, stage: &Engine, line: usize) -> Res<ThingId> {
     match v {
         Value::Thing(t) => {
             if stage.thing(t.id).removed {
-                return fail(
-                    line,
-                    format!("That {} has been removed from the game.", t.kind.name()),
-                );
+                return fail(line, removed_message(stage, t.id));
             }
             Ok(t.id)
         }
-        other => fail(
-            line,
-            format!(
-                "`{word}` needs a shape, like `ball = circle red`, but this is {}.",
-                kind_name(other)
-            ),
-        ),
+        Value::Group(g) => {
+            let members = stage.members(g.id);
+            match members.len() {
+                1 => Ok(members[0]),
+                0 => fail(line, GROUP_EMPTY.replace("{name}", &g.name)),
+                n => fail(
+                    line,
+                    GROUP_MANY.replace("{name}", &g.name).replace("{n}", &n.to_string()),
+                ),
+            }
+        }
+        other => not_a_shape(word, other, line),
+    }
+}
+
+/// Every shape a command reaches: the shape itself, or every member of a group.
+fn shapes_of(word: &str, v: &Value, stage: &Engine, line: usize) -> Res<Vec<ThingId>> {
+    match v {
+        Value::Group(g) => Ok(stage.members(g.id)),
+        other => shape_of(word, other, stage, line).map(|id| vec![id]),
     }
 }
 
@@ -440,7 +478,7 @@ pub fn make_shape(
     let y = number_for("y of", "y of ball = 5", y, line)?;
     let text = if kind == ShapeKind::Text { show(text, line)? } else { String::new() };
     let id = stage.make(kind, colour, size, x, y, text);
-    Ok(Value::Thing(crate::value::Thing { id, kind }))
+    Ok(thing_value(stage, id))
 }
 
 /// The picture a name (a built-in or a file the program names) stands for.
@@ -465,34 +503,49 @@ pub fn make_picture(stage: &mut Engine, name: &str, size: &Value, x: &Value, y: 
     let x = number_for("x of", "x of ball = 5", x, line)?;
     let y = number_for("y of", "y of ball = 5", y, line)?;
     let id = stage.make_picture(picture, size, x, y);
-    Ok(Value::Thing(crate::value::Thing { id, kind: ShapeKind::Picture }))
+    Ok(thing_value(stage, id))
 }
 
 pub fn move_shape(stage: &mut Engine, thing: &Value, dir: Dir, amount: &Value, line: usize) -> Res<()> {
-    let id = shape_of("move", thing, stage, line)?;
+    let ids = shapes_of("move", thing, stage, line)?;
     let n = number_for("move", "move ball left 1", amount, line)?;
-    let t = stage.thing(id);
     let (dx, dy) = match dir {
         Dir::Left => (-n, 0.0),
         Dir::Right => (n, 0.0),
         Dir::Up => (0.0, -n),
         Dir::Down => (0.0, n),
     };
-    if !(t.x + dx).is_finite() || !(t.y + dy).is_finite() {
-        return fail(line, TOO_BIG);
+    for id in ids {
+        let t = stage.thing(id);
+        if !(t.x + dx).is_finite() || !(t.y + dy).is_finite() {
+            return fail(line, TOO_BIG);
+        }
+        stage.move_by(id, dx, dy);
     }
-    stage.move_by(id, dx, dy);
     Ok(())
 }
 
 pub fn move_to(stage: &mut Engine, thing: &Value, x: &Value, y: &Value, line: usize) -> Res<()> {
-    let id = shape_of("move", thing, stage, line)?;
+    let ids = shapes_of("move", thing, stage, line)?;
     let x = number_for("move to", "move ball to 3, 4", x, line)?;
     let y = number_for("move to", "move ball to 3, 4", y, line)?;
     if !x.is_finite() || !y.is_finite() {
         return fail(line, TOO_BIG);
     }
-    stage.jump(id, x, y);
+    for id in ids {
+        stage.jump(id, x, y);
+    }
+    Ok(())
+}
+
+/// `add coin at 7, 2`: a new member of the group, with the legend's picture.
+pub fn add_to_group(stage: &mut Engine, group: &Value, x: &Value, y: &Value, line: usize) -> Res<()> {
+    let Value::Group(g) = group else {
+        return fail(line, crate::errors::ADD_GROUP_ONLY);
+    };
+    let x = finite_for("add … at", "add coin at 7, 2", x, line)?;
+    let y = finite_for("add … at", "add coin at 7, 2", y, line)?;
+    stage.add_member(g.id, x, y);
     Ok(())
 }
 
@@ -526,7 +579,13 @@ pub fn get_prop(stage: &Engine, prop: Prop, thing: &Value, line: usize) -> Res<V
 }
 
 pub fn set_prop(stage: &mut Engine, prop: Prop, thing: &Value, value: &Value, line: usize) -> Res<()> {
-    let id = shape_of(prop_word(prop), thing, stage, line)?;
+    for id in shapes_of(prop_word(prop), thing, stage, line)? {
+        set_prop_of(stage, id, prop, value, line)?;
+    }
+    Ok(())
+}
+
+fn set_prop_of(stage: &mut Engine, id: ThingId, prop: Prop, value: &Value, line: usize) -> Res<()> {
     match prop {
         Prop::X => {
             let x = finite_for("x of", "x of ball = 5", value, line)?;
@@ -570,7 +629,8 @@ pub fn set_prop(stage: &mut Engine, prop: Prop, thing: &Value, value: &Value, li
 }
 
 pub fn remove_shape(stage: &mut Engine, thing: &Value, line: usize) -> Res<()> {
-    let id = shape_of("remove", thing, stage, line)?;
-    stage.remove(id);
+    for id in shapes_of("remove", thing, stage, line)? {
+        stage.remove(id);
+    }
     Ok(())
 }

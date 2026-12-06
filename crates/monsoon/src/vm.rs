@@ -1,7 +1,7 @@
 //! The stack machine that runs bytecode, a slice of instructions at a time.
 
 use crate::bytecode::{Chunk, Op, Program, Slot};
-use crate::engine::SoundCmd;
+use crate::engine::{SoundCmd, ThingId};
 use crate::errors::{MonsoonError, OUR_BUG, RUNAWAY};
 use crate::host::Host;
 use crate::ops;
@@ -77,10 +77,12 @@ struct Task<'p> {
     done: Option<Step>,
     /// True for an event run, which ends at `EndEvent`.
     event: bool,
+    /// The things an event run is about: what `that` means (first side, second side).
+    that: [Option<ThingId>; 2],
 }
 
 impl<'p> Task<'p> {
-    fn new(chunk: &'p Chunk, event: bool) -> Task<'p> {
+    fn new(chunk: &'p Chunk, event: bool, that: [Option<ThingId>; 2]) -> Task<'p> {
         Task {
             frames: vec![Frame {
                 chunk,
@@ -94,6 +96,7 @@ impl<'p> Task<'p> {
             asking: None,
             done: None,
             event,
+            that,
         }
     }
 }
@@ -126,9 +129,9 @@ impl<'p> Vm<'p> {
     pub fn new(program: &'p Program) -> Vm<'p> {
         Vm {
             program,
-            tasks: HashMap::from([(0, Task::new(&program.main, false))]),
+            tasks: HashMap::from([(0, Task::new(&program.main, false, [None, None]))]),
             next_id: 1,
-            task: Task::new(&program.main, false),
+            task: Task::new(&program.main, false, [None, None]),
             globals: vec![None; program.global_names.len()],
             stopped: false,
             failed: None,
@@ -136,11 +139,11 @@ impl<'p> Vm<'p> {
     }
 
     /// Start a new run of event block `event`; its id is never reused.
-    pub fn start_event(&mut self, event: usize) -> TaskId {
+    pub fn start_event(&mut self, event: usize, that: [Option<ThingId>; 2]) -> TaskId {
         let chunk = &self.program.events[event].chunk;
         let id = self.next_id;
         self.next_id += 1;
-        self.tasks.insert(id, Task::new(chunk, true));
+        self.tasks.insert(id, Task::new(chunk, true, that));
         id
     }
 
@@ -546,6 +549,19 @@ impl<'p> Vm<'p> {
                 let thing = self.pop()?;
                 let stage = host.stage().ok_or_else(|| self.bug())?;
                 ops::remove_shape(stage, &thing, line)?;
+            }
+            Op::That(side) => {
+                let id = self.task.that.get(*side as usize).copied().flatten().ok_or_else(|| self.bug())?;
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                let v = ops::thing_value(stage, id);
+                self.push(v);
+            }
+            Op::AddToGroup => {
+                let y = self.pop()?;
+                let x = self.pop()?;
+                let group = self.pop()?;
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                ops::add_to_group(stage, &group, &x, &y, line)?;
             }
             Op::Background => {
                 let v = self.pop()?;

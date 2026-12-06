@@ -3,7 +3,7 @@
 use std::cell::{Ref, RefCell};
 use std::collections::HashMap;
 
-use crate::engine::{ShapeKind, ThingId};
+use crate::engine::{GroupId, ShapeKind, ThingId};
 use crate::ops::MAX_TEXT_BYTES;
 use std::rc::Rc;
 
@@ -15,13 +15,48 @@ pub enum Value {
     List(List),
     /// A shape made in a game.
     Thing(Thing),
+    /// A legend group in a game: every thing of one kind in the map.
+    Group(Group),
+}
+
+/// A legend group. Two groups are the same when their ids are.
+#[derive(Debug, Clone)]
+pub struct Group {
+    pub id: GroupId,
+    /// The name as written, with `_`.
+    pub name: Rc<str>,
+}
+
+impl PartialEq for Group {
+    fn eq(&self, other: &Group) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Group {
+    /// How the group shows as text.
+    pub fn label(&self) -> String {
+        format!("the {} group", self.name.replace('_', " "))
+    }
 }
 
 /// A shape in a game: which one it is, and what kind.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Thing {
     pub id: ThingId,
     pub kind: ShapeKind,
+    /// How it shows as text, for a thing made from a group.
+    pub label: Option<Rc<str>>,
+}
+
+impl Thing {
+    /// How the thing shows as text.
+    pub fn shown(&self) -> String {
+        match &self.label {
+            Some(l) => l.to_string(),
+            None => format!("a {}", self.kind.name()),
+        }
+    }
 }
 
 /// A shared, editable list. Clones point at the same items.
@@ -200,10 +235,8 @@ pub fn format_value(v: &Value) -> String {
             Value::Number(n) => out.push_str(&format_number(*n)),
             Value::Text(t) => out.push_str(t),
             Value::Bool(b) => out.push_str(if *b { "yes" } else { "no" }),
-            Value::Thing(t) => {
-                out.push_str("a ");
-                out.push_str(t.kind.name());
-            }
+            Value::Thing(t) => out.push_str(&t.shown()),
+            Value::Group(g) => out.push_str(&g.label()),
             Value::List(_) => {}
         }
     }
@@ -228,7 +261,8 @@ pub fn shown_len(v: &Value) -> usize {
             Value::Text(t) => (1, t.len()),
             Value::Bool(b) => (1, if *b { 3 } else { 2 }),
             Value::List(_) => (1, 0),
-            Value::Thing(t) => (1, 2 + t.kind.name().len()),
+            Value::Thing(t) => (1, t.shown().len()),
+            Value::Group(g) => (1, g.label().len()),
         }
     }
     let Value::List(top) = v else {
@@ -285,6 +319,7 @@ pub fn same(a: &Value, b: &Value) -> bool {
             (Value::Text(p), Value::Text(q)) => plain(p) == plain(q),
             (Value::Bool(p), Value::Bool(q)) => p == q,
             (Value::Thing(p), Value::Thing(q)) => p.id == q.id,
+            (Value::Group(p), Value::Group(q)) => p == q,
             (Value::List(p), Value::List(q)) => {
                 if p.ptr_eq(q) {
                     true

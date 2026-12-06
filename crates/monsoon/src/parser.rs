@@ -4,9 +4,9 @@ use crate::assets::BUILTIN_PICTURES;
 use crate::ast::*;
 use crate::engine::ShapeKind;
 use crate::errors::{
-    COLOUR_UNKNOWN, EVENT_NESTED, EVERY_NUMBER, EVERY_POSITIVE, GROUND_WHAT, HIDE_NOT_YET,
+    ADD_GROUP_ONLY, COLOUR_UNKNOWN, EVENT_NESTED, EVERY_NUMBER, EVERY_POSITIVE, GROUND_WHAT, HIDE_NOT_YET,
     KEY_NAMES, LEGEND_KEYWORD, LEGEND_SHAPE, MonsoonError, PICTURE_COLOUR, PICTURE_WHAT, PLAY_WHAT, TOO_BIG,
-    WHEN_SHAPE,
+    THAT_NOT_GROUP, WHEN_SHAPE,
 };
 use crate::habits::{else_line, is_other_else_word};
 use crate::tokenizer::tokenize;
@@ -391,6 +391,20 @@ impl Parser<'_> {
             "add" => {
                 self.next();
                 let value = self.expr()?;
+                if self.is_word("at") {
+                    let ExprKind::Name(group) = value.kind else {
+                        return Err(MonsoonError::new(line, ADD_GROUP_ONLY));
+                    };
+                    self.next();
+                    let x = self.additive()?;
+                    if !self.is_symbol(",") {
+                        return Err(self.not_understood());
+                    }
+                    self.next();
+                    let y = self.additive()?;
+                    self.end_of_line()?;
+                    return Ok(Stmt { line, kind: StmtKind::AddToGroup { group, x, y } });
+                }
                 if !self.eat_word("to") {
                     return Err(self.not_understood());
                 }
@@ -553,9 +567,19 @@ impl Parser<'_> {
         if depth > 0 {
             return Err(MonsoonError::new(line, EVENT_NESTED));
         }
+        let is_word = |t: &Token, w: &str| t.kind == TokenKind::Word && t.value == w;
+        let article = |t: &Token| t.kind == TokenKind::Name && (t.value == "a" || t.value == "an");
+        // `a slime touches ...` and `a coin is clicked`: an article before a name that is
+        // followed by `touches` or `is clicked`. `when a key` is still the letter A.
+        let skip_article = article(self.peek())
+            && self.peek_at(1).kind == TokenKind::Name
+            && (is_word(self.peek_at(2), "touches")
+                || (is_word(self.peek_at(2), "is") && is_word(self.peek_at(3), "clicked")));
+        if skip_article {
+            self.next();
+        }
         let first = self.peek().clone();
         let second = self.peek_at(1).clone();
-        let is_word = |t: &Token, w: &str| t.kind == TokenKind::Word && t.value == w;
         let trigger = if is_word(&second, "key") {
             let key = match (first.kind, first.value.as_str()) {
                 (TokenKind::Word, "left") => Some(Key::Left),
@@ -576,7 +600,12 @@ impl Parser<'_> {
             self.next();
             EventTrigger::Key(key)
         } else if first.kind == TokenKind::Name && is_word(&second, "touches") {
-            let third = self.peek_at(2).clone();
+            // After `touches`, `a` or `an` is an article when a name follows it.
+            let mut ahead = 2;
+            if article(self.peek_at(2)) && self.peek_at(3).kind == TokenKind::Name {
+                ahead = 3;
+            }
+            let third = self.peek_at(ahead).clone();
             let other = if is_word(&third, "edge") {
                 EventOther::Edge
             } else if third.kind == TokenKind::Name {
@@ -584,9 +613,9 @@ impl Parser<'_> {
             } else {
                 return Err(MonsoonError::new(line, WHEN_SHAPE));
             };
-            self.next();
-            self.next();
-            self.next();
+            for _ in 0..=ahead {
+                self.next();
+            }
             EventTrigger::Touches {
                 thing: first.value,
                 other,
@@ -1116,6 +1145,15 @@ impl Parser<'_> {
             "yes" | "no" => {
                 self.next();
                 (ExprKind::Bool(t.value == "yes"), 0)
+            }
+            "that" => {
+                self.next();
+                let name = self.peek().clone();
+                if name.kind != TokenKind::Name {
+                    return Err(MonsoonError::new(line, THAT_NOT_GROUP));
+                }
+                self.next();
+                (ExprKind::That(name.value), 0)
             }
             "ask" => {
                 self.next();

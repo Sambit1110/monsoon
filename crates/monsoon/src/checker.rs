@@ -7,8 +7,8 @@ use crate::ast::{
 };
 use crate::bytecode::{FileKind, FileUse};
 use crate::errors::{
-    ASK_IN_GAME, EVENT_NESTED, EVENT_SUBJECT, GAMES_ONLY, GROUP_SET, LEGEND_CHAR, LEGEND_MISSING,
-    LEGEND_NEEDS_PICTURE, LEGEND_NO_MAP, LEGEND_TWICE, MUSIC_NONE, MonsoonError, PICTURE_TYPE, PICTURE_QUOTED, PICTURE_NEEDS_QUOTES, SOUND_QUOTED,
+    ADD_GROUP_ONLY, ASK_IN_GAME, EVENT_NESTED, EVENT_SUBJECT, GAMES_ONLY, GROUP_SET, LEGEND_CHAR, LEGEND_MISSING,
+    LEGEND_NEEDS_PICTURE, LEGEND_NO_MAP, LEGEND_TWICE, MUSIC_NONE, MonsoonError, THAT_NOT_GROUP, THAT_OUTSIDE, PICTURE_TYPE, PICTURE_QUOTED, PICTURE_NEEDS_QUOTES, SOUND_QUOTED,
     PICTURE_UNKNOWN, PICTURE_UNKNOWN_HINT, SOUND_TYPE, SOUND_UNKNOWN, SOUND_UNKNOWN_HINT,
 };
 use crate::suggest::{closest_word, edit_distance};
@@ -74,6 +74,8 @@ struct Scope {
     /// Every name assigned anywhere in this scope (to tell C2 from C1).
     assigned: Vec<String>,
     in_word: bool,
+    /// The groups the enclosing `when` block is about (what `that` may name).
+    that: Vec<String>,
 }
 
 fn push_unique(list: &mut Vec<String>, name: &str) {
@@ -144,6 +146,15 @@ pub fn check(program: Program, source: &str) -> Result<CheckedProgram, MonsoonEr
         lines,
     };
     c.legend(&program.legend, program.world.as_ref())?;
+    // `that` and `add … at` need groups, so without any game they only get the games message.
+    let mut early = Scan::default();
+    scan_stmts(&program.body, &mut early);
+    if !early.game
+        && program.world.is_none()
+        && let Some((line, word)) = early.group_word
+    {
+        return Err(MonsoonError::new(line, GAMES_ONLY.replace("{word}", word)));
+    }
     let mut body = program.body;
     c.run(&mut body)?;
     let mut found = Scan::default();
@@ -198,6 +209,8 @@ struct Scan {
     ask: Option<usize>,
     /// The first `play` or `stop music`: its line, and the word to name in the message.
     play: Option<(usize, &'static str)>,
+    /// The first `that` or `add … at`: its line, and the word to name in the message.
+    group_word: Option<(usize, &'static str)>,
     files: Vec<FileUse>,
 }
 
@@ -301,6 +314,11 @@ fn scan_stmt(s: &Stmt, f: &mut Scan) {
             f.game = true;
             scan_expr(v, f);
         }
+        StmtKind::AddToGroup { x, y, .. } => {
+            f.group_word.get_or_insert((s.line, "add … at"));
+            scan_expr(x, f);
+            scan_expr(y, f);
+        }
         StmtKind::Ground(source) => {
             f.game = true;
             f.source(FileKind::Picture, source, s.line);
@@ -377,6 +395,9 @@ fn scan_expr(e: &Expr, f: &mut Scan) {
         ExprKind::Prop { thing, .. } => {
             f.game = true;
             scan_expr(thing, f);
+        }
+        ExprKind::That(_) => {
+            f.group_word.get_or_insert((e.line, "that"));
         }
     }
 }
@@ -490,6 +511,7 @@ impl Checker {
             known: self.legend_names.clone(),
             assigned: self.globals.clone(),
             in_word: false,
+            that: Vec::new(),
         };
         for s in body.iter_mut() {
             if let StmtKind::Event { trigger, body } = &mut s.kind {
@@ -519,11 +541,11 @@ impl Checker {
             EventTrigger::Clicked(thing) => subjects.push(thing),
             EventTrigger::Key(_) | EventTrigger::Every(_) | EventTrigger::Forever => {}
         }
-        for name in subjects {
+        for name in subjects.iter() {
             if !self.top_names.contains(name) {
                 return Err(MonsoonError::new(
                     line,
-                    EVENT_SUBJECT.replace("{name}", name),
+                    EVENT_SUBJECT.replace("{name}", name.as_str()),
                 ));
             }
         }
@@ -531,6 +553,7 @@ impl Checker {
             known: self.globals.clone(),
             assigned: self.globals.clone(),
             in_word: false,
+            that: subjects.iter().map(|n| n.to_string()).collect(),
         };
         self.statements(body, &mut scope)
     }
@@ -621,6 +644,7 @@ impl Checker {
                     known,
                     assigned,
                     in_word: true,
+                    that: Vec::new(),
                 };
                 self.statements(body, &mut inner)?;
             }
@@ -688,6 +712,13 @@ impl Checker {
                 self.expr(value, scope)?;
             }
             StmtKind::Background(v) | StmtKind::RemoveThing(v) => self.expr(v, scope)?,
+            StmtKind::AddToGroup { group, x, y } => {
+                if !self.legend_names.contains(group) {
+                    return Err(MonsoonError::new(line, ADD_GROUP_ONLY));
+                }
+                self.expr(x, scope)?;
+                self.expr(y, scope)?;
+            }
             StmtKind::Ground(source) => self.picture(source, line)?,
             // Top-level events are handled in `run`; one reaching here is inside a block.
             StmtKind::Event { .. } => return Err(MonsoonError::new(line, EVENT_NESTED)),
@@ -855,6 +886,18 @@ impl Checker {
                 }
             }
             ExprKind::Prop { thing, .. } => self.expr(thing, scope)?,
+            ExprKind::That(name) => {
+                if !self.legend_names.contains(name) {
+                    return Err(MonsoonError::new(line, THAT_NOT_GROUP));
+                }
+                if !scope.that.contains(name) {
+                    let article = if name.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+                    return Err(MonsoonError::new(
+                        line,
+                        THAT_OUTSIDE.replace("{name}", name).replace("{article}", article),
+                    ));
+                }
+            }
         }
         Ok(())
     }

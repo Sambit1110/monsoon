@@ -6,10 +6,10 @@
 use crate::assets::{AssetNames, PictureId};
 use crate::ast::Key;
 use crate::bytecode::{Other, Program, Trigger, World};
-use crate::engine::{DrawItem, Engine, GroupId, SoundCmd};
+use crate::engine::{DrawItem, Engine, GroupId, SoundCmd, ThingId};
 use crate::errors::{MonsoonError, format_error};
 use crate::host::Host;
-use crate::value::Value;
+use crate::value::{Group, Value};
 use crate::vm::{TaskId, Step, Vm};
 
 /// Instructions one task may run in one frame.
@@ -103,9 +103,14 @@ struct EventState {
     running: Option<TaskId>,
     /// `every`: the game time of the next firing.
     next_due: f64,
-    /// `touches`: were they touching at the last check?
-    was_touching: bool,
+    /// `touches`: the pairs that were touching at the last check.
+    touching: Vec<Pair>,
+    /// `touches` and `clicked`: the run that has not finished yet, for each pair.
+    pair_runs: Vec<(Pair, TaskId)>,
 }
+
+/// The two sides of one `touches` (the second is `None` for `clicked` and for an edge).
+type Pair = (ThingId, Option<ThingId>);
 
 /// The VM's host in a game: shapes, printed lines and randomness.
 struct DriverHost<'a> {
@@ -172,7 +177,7 @@ impl<'p> Game<'p> {
             events: program
                 .events
                 .iter()
-                .map(|_| EventState { running: None, next_due: 0.0, was_touching: false })
+                .map(|_| EventState { running: None, next_due: 0.0, touching: Vec::new(), pair_runs: Vec::new() })
                 .collect(),
             held: Vec::new(),
             log: Vec::new(),
@@ -238,12 +243,18 @@ impl<'p> Game<'p> {
     fn fire_events(&mut self, input: &FrameInput) {
         let fired_keys = self.keys_fired(&input.keys_down);
         let clicked: Vec<_> = input.clicks.iter().filter_map(|&(x, y)| self.engine.hit(x, y)).collect();
-        for i in 0..self.program.events.len() {
-            let fire = match &self.program.events[i].trigger {
+        let program = self.program;
+        for i in 0..program.events.len() {
+            let fire = match &program.events[i].trigger {
                 Trigger::Key(k) => fired_keys.contains(k),
                 Trigger::Clicked(slot) => {
-                    let id = self.thing_in(*slot);
-                    clicked.iter().any(|c| Some(*c) == id)
+                    let sides = self.sides(*slot);
+                    for c in &clicked {
+                        if sides.contains(c) {
+                            self.start_pair(i, (*c, None));
+                        }
+                    }
+                    false
                 }
                 Trigger::Every(seconds) => {
                     let state = &mut self.events[i];
@@ -293,16 +304,27 @@ impl<'p> Game<'p> {
         if self.events[i].running.is_some() {
             return;
         }
-        let id = self.vm.start_event(i);
+        let id = self.vm.start_event(i, [None, None]);
         self.events[i].running = Some(id);
         self.runs.push(Run { id, event: Some(i), wake: self.clock });
     }
 
-    /// The shape a global holds, if it holds one.
-    fn thing_in(&self, slot: u32) -> Option<crate::engine::ThingId> {
+    /// Starts a run of event `i` about this pair, unless that pair's last run is still going.
+    fn start_pair(&mut self, i: usize, pair: Pair) {
+        if self.events[i].pair_runs.iter().any(|(p, _)| *p == pair) {
+            return;
+        }
+        let id = self.vm.start_event(i, [Some(pair.0), pair.1]);
+        self.events[i].pair_runs.push((pair, id));
+        self.runs.push(Run { id, event: Some(i), wake: self.clock });
+    }
+
+    /// The things a global stands for: the shape it holds, or every member of the group it holds.
+    fn sides(&self, slot: u32) -> Vec<ThingId> {
         match self.vm.global(slot) {
-            Some(Value::Thing(t)) => Some(t.id),
-            _ => None,
+            Some(Value::Thing(t)) => vec![t.id],
+            Some(Value::Group(g)) => self.engine.members(g.id),
+            _ => Vec::new(),
         }
     }
 
@@ -333,7 +355,10 @@ impl<'p> Game<'p> {
                 Step::EventDone | Step::Finished => {
                     self.runs.remove(i);
                     match event {
-                        Some(e) => self.events[e].running = None,
+                        Some(e) => {
+                            self.events[e].running = None;
+                            self.events[e].pair_runs.retain(|(_, t)| *t != id);
+                        }
                         None => {
                             if self.program.events.is_empty() {
                                 return Some(GameState::Done);
@@ -355,25 +380,47 @@ impl<'p> Game<'p> {
         None
     }
 
-    /// Step 5: start each `touches` event whose shapes have just begun to touch.
+    /// Step 5: start each `touches` event for every pair that has just begun to touch.
     fn check_touches(&mut self) {
-        for i in 0..self.program.events.len() {
-            let Trigger::Touches { thing, other } = &self.program.events[i].trigger else {
+        let program = self.program;
+        for i in 0..program.events.len() {
+            let Trigger::Touches { thing, other } = &program.events[i].trigger else {
                 continue;
             };
-            let touching = match self.thing_in(*thing) {
-                None => false,
-                Some(a) => match other {
-                    Other::Edge => self.engine.touching_edge(a),
-                    Other::Thing(slot) => {
-                        self.thing_in(*slot).is_some_and(|b| self.engine.touching(a, b))
+            let mut now: Vec<Pair> = Vec::new();
+            let first = self.sides(*thing);
+            match other {
+                Other::Edge => {
+                    now.extend(first.iter().filter(|&&a| self.engine.touching_edge(a)).map(|&a| (a, None)));
+                }
+                Other::Thing(slot) => {
+                    let second = self.sides(*slot);
+                    let group_of = |s: u32| match self.vm.global(s) {
+                        Some(Value::Group(g)) => Some(g.id),
+                        _ => None,
+                    };
+                    let (g1, g2) = (group_of(*thing), group_of(*slot));
+                    for &a in &first {
+                        for &b in &second {
+                            // A thing never touches itself through a group, and two sides of one
+                            // group count each pair once.
+                            if a == b && (g1.is_some() || g2.is_some()) {
+                                continue;
+                            }
+                            if g1.is_some() && g1 == g2 && a.0 > b.0 {
+                                continue;
+                            }
+                            if self.engine.touching(a, b) {
+                                now.push((a, Some(b)));
+                            }
+                        }
                     }
-                },
-            };
-            let began = touching && !self.events[i].was_touching;
-            self.events[i].was_touching = touching;
-            if began {
-                self.start(i);
+                }
+            }
+            let began: Vec<Pair> = now.iter().copied().filter(|p| !self.events[i].touching.contains(p)).collect();
+            self.events[i].touching = now;
+            for pair in began {
+                self.start_pair(i, pair);
             }
         }
     }
@@ -418,10 +465,10 @@ fn build_world(world: &World, engine: &mut Engine, vm: &mut Vm) {
             .filter(|t| world.groups.get(t.group as usize).is_some_and(|g| g.slot == info.slot))
             .count();
         let id = engine.add_group(&info.name, picture_of(engine, &info.picture), info.solid, tiles == 1);
-        vm.set_global(info.slot, Value::Text(info.name.as_str().into()));
+        vm.set_global(info.slot, Value::Group(Group { id, name: info.name.as_str().into() }));
         slots.push((info.slot, id));
         ids.push(id);
-            }
+    }
     for tile in &world.tiles {
         let (Some(info), Some(&group)) = (world.groups.get(tile.group as usize), ids.get(tile.group as usize)) else {
             continue;

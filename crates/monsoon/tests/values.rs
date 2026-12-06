@@ -236,10 +236,12 @@ fn a_shape_shows_as_a_word_and_is_only_itself() {
     let a = Value::Thing(Thing {
         id: ThingId(1),
         kind: ShapeKind::Circle,
+        label: None,
     });
     let b = Value::Thing(Thing {
         id: ThingId(2),
         kind: ShapeKind::Circle,
+        label: None,
     });
     assert_eq!(format_value(&a), "a circle");
     assert!(monsoon::ops::is(&a, &a.clone()));
@@ -254,6 +256,7 @@ fn a_shape_joins_text_and_sits_in_lists_but_has_no_order() {
     let sq = Value::Thing(Thing {
         id: ThingId(3),
         kind: ShapeKind::Square,
+        label: None,
     });
     let joined = monsoon::ops::add(&text("I see "), &sq, 1).unwrap();
     assert_eq!(format_value(&joined), "I see a square");

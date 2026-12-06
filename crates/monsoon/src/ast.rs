@@ -73,6 +73,8 @@ pub enum ExprKind {
         size: Option<Box<Expr>>,
         at: Option<(Box<Expr>, Box<Expr>)>,
     },
+    /// `that coin`: the thing of that group a `when` block is about.
+    That(String),
     /// `x of ball`, `colour of ball`, ...
     Prop {
         prop: Prop,
@@ -236,6 +238,12 @@ pub enum StmtKind {
     /// A picture on a line of its own, like `picture key at 3, 3`: made, but not named.
     PictureLine(Expr),
     RemoveThing(Expr),
+    /// `add coin at 7, 2`: a new member of a legend group.
+    AddToGroup {
+        group: String,
+        x: Expr,
+        y: Expr,
+    },
     Event {
         trigger: EventTrigger,
         body: Vec<Stmt>,
