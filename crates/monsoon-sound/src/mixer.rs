@@ -6,6 +6,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc;
 
+/// The most one-shot copies of the same sound that play at once.
+const MAX_COPIES: usize = 4;
+
 enum AudioMessage {
     AddSound(u32, Vec<f32>),
     Play(u32, bool, f32),
@@ -110,6 +113,16 @@ impl Mixer {
                 }
                 AudioMessage::Play(sound_id, looped, volume) => {
                     if let Some(data) = self.sounds.get(&sound_id) {
+                        // The same sound can overlap itself only a few times; the
+                        // oldest copy (the list is kept oldest first) makes room.
+                        if !looped {
+                            let same = |s: &SoundState| s.sound_id == sound_id && !s.looped;
+                            if self.mixer_state.iter().filter(|s| same(s)).count() >= MAX_COPIES {
+                                if let Some(oldest) = self.mixer_state.iter().position(same) {
+                                    self.mixer_state.remove(oldest);
+                                }
+                            }
+                        }
                         self.mixer_state.push(SoundState {
                             sound_id,
                             sample: 0,
@@ -156,10 +169,15 @@ impl Mixer {
             }
 
             if remainder > 0 {
-                self.mixer_state.swap_remove(i);
+                self.mixer_state.remove(i);
             } else {
                 i += 1;
             }
+        }
+
+        // Many loud sounds together must not distort past full scale.
+        for b in buffer.iter_mut() {
+            *b = b.clamp(-1.0, 1.0);
         }
     }
 }
@@ -175,7 +193,7 @@ pub fn load_samples_from_file(bytes: &[u8]) -> Result<Vec<f32>, ()> {
     let description = audio_stream.description();
     let channels_count = description.channel_count();
     let sample_rate = description.sample_rate();
-    if (channels_count != 1 && channels_count != 2) || sample_rate == 0 {
+    if (channels_count != 1 && channels_count != 2) || !(4000..=384_000).contains(&sample_rate) {
         return Err(());
     }
 
@@ -328,11 +346,11 @@ mod tests {
 
     #[test]
     fn a_looped_sound_repeats_until_stopped() {
-        let (mut mixer, ctrl) = mixer_with(0, vec![1.0, 2.0]);
+        let (mut mixer, ctrl) = mixer_with(0, vec![0.25, 0.5]);
         ctrl.play(0, params(true, 1.0));
         let mut buf = [0.0; 5];
         mixer.fill_audio_buffer(&mut buf, 2);
-        assert_eq!(buf, [1.0, 2.0, 1.0, 2.0, 1.0]);
+        assert_eq!(buf, [0.25, 0.5, 0.25, 0.5, 0.25]);
         assert_eq!(mixer.mixer_state.len(), 1);
         ctrl.stop_all(0);
         mixer.fill_audio_buffer(&mut buf, 2);
@@ -343,13 +361,13 @@ mod tests {
     #[test]
     fn stopping_one_sound_leaves_the_others() {
         let (mut mixer, ctrl) = mixer_with(0, vec![1.0, 1.0]);
-        ctrl.tx.send(AudioMessage::AddSound(1, vec![2.0, 2.0])).unwrap();
+        ctrl.tx.send(AudioMessage::AddSound(1, vec![0.5, 0.5])).unwrap();
         ctrl.play(0, params(true, 1.0));
         ctrl.play(1, params(true, 1.0));
         ctrl.stop_all(0);
         let mut buf = [0.0; 2];
         mixer.fill_audio_buffer(&mut buf, 1);
-        assert_eq!(buf, [2.0, 2.0]);
+        assert_eq!(buf, [0.5, 0.5]);
     }
 
     #[test]
@@ -381,5 +399,51 @@ mod tests {
         let mut buf = [0.0; 2];
         mixer.fill_audio_buffer(&mut buf, 1);
         assert!(close(&buf, &[0.5, 0.5]), "{buf:?}");
+    }
+
+    #[test]
+    fn the_same_sound_never_piles_up_beyond_four_copies() {
+        let (mut mixer, ctrl) = mixer_with(0, vec![1.0; 2000]);
+        for _ in 0..10 {
+            ctrl.play(0, params(false, 1.0));
+        }
+        let mut buf = [0.0; 2];
+        mixer.fill_audio_buffer(&mut buf, 1);
+        assert!(mixer.mixer_state.len() <= 4, "{}", mixer.mixer_state.len());
+    }
+
+    #[test]
+    fn a_looped_sound_survives_a_pile_of_plays_of_the_same_id() {
+        let (mut mixer, ctrl) = mixer_with(0, vec![0.01; 2000]);
+        ctrl.play(0, params(true, 1.0));
+        for _ in 0..10 {
+            ctrl.play(0, params(false, 1.0));
+        }
+        let mut buf = [0.0; 2];
+        mixer.fill_audio_buffer(&mut buf, 1);
+        assert!(mixer.mixer_state.iter().any(|s| s.looped));
+        assert_eq!(mixer.mixer_state.iter().filter(|s| !s.looped).count(), 4);
+    }
+
+    #[test]
+    fn the_mix_never_leaves_minus_one_to_one() {
+        let (mut mixer, ctrl) = mixer_with(0, vec![0.9, -0.9]);
+        ctrl.tx.send(AudioMessage::AddSound(1, vec![0.9, -0.9])).unwrap();
+        for id in [0, 1] {
+            for _ in 0..4 {
+                ctrl.play(id, params(false, 1.0));
+            }
+        }
+        let mut buf = [0.0; 2];
+        mixer.fill_audio_buffer(&mut buf, 1);
+        assert!(buf.iter().all(|s| (-1.0..=1.0).contains(s)), "{buf:?}");
+        assert_eq!(buf, [1.0, -1.0]);
+    }
+
+    #[test]
+    fn a_one_hertz_wav_is_refused() {
+        assert!(load_samples_from_file(&wav(1, 1, &[1, 2, 3, 4])).is_err());
+        assert!(load_samples_from_file(&wav(1, 1_000_000, &[1, 2, 3, 4])).is_err());
+        assert!(load_samples_from_file(&wav(1, 8000, &[1, 2, 3, 4])).is_ok());
     }
 }

@@ -65,6 +65,29 @@ fn bad_sound_bytes_are_refused() {
     assert_eq!(check_sound(b"ID3\x03\x00 this is an mp3, not a wav"), Err(AssetError::Broken));
 }
 #[test]
+fn sounds_with_a_silly_sample_rate_are_refused() {
+    let wav = |rate: u32| {
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&40u32.to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&rate.to_le_bytes());
+        b.extend_from_slice(&(rate * 2).to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&4u32.to_le_bytes());
+        b.extend_from_slice(&[1, 0, 2, 0]);
+        b
+    };
+    assert_eq!(check_sound(&wav(1)), Err(AssetError::Broken));
+    assert_eq!(check_sound(&wav(1_000_000)), Err(AssetError::Broken));
+    assert_eq!(check_sound(&wav(8000)), Ok(()));
+}
+#[test]
 fn own_files_get_numbers_after_the_builtins() {
     let mut a = Assets::builtin();
     let png = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/pictures/coin.png")).unwrap();

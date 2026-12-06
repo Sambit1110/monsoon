@@ -298,7 +298,7 @@ pub fn check_sound(bytes: &[u8]) -> Result<(), AssetError> {
 fn check_sound_inner(bytes: &[u8]) -> Result<(), AssetError> {
     let mut reader = audrey::Reader::new(Cursor::new(bytes)).map_err(|_| AssetError::Broken)?;
     let description = reader.description();
-    if !(1..=2).contains(&description.channel_count()) || description.sample_rate() == 0 {
+    if !(1..=2).contains(&description.channel_count()) || !(4000..=384_000).contains(&description.sample_rate()) {
         return Err(AssetError::Broken);
     }
     for sample in reader.samples::<i16>() {
