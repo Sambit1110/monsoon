@@ -6,7 +6,7 @@ use crate::ast::{
 };
 use crate::bytecode::{FileKind, FileUse};
 use crate::errors::{
-    ASK_IN_GAME, EVENT_NESTED, EVENT_SUBJECT, GAMES_ONLY, MUSIC_NONE, MonsoonError, PICTURE_TYPE,
+    ASK_IN_GAME, EVENT_NESTED, EVENT_SUBJECT, GAMES_ONLY, MUSIC_NONE, MonsoonError, PICTURE_TYPE, PICTURE_QUOTED, PICTURE_NEEDS_QUOTES, SOUND_QUOTED,
     PICTURE_UNKNOWN, PICTURE_UNKNOWN_HINT, SOUND_TYPE, SOUND_UNKNOWN, SOUND_UNKNOWN_HINT,
 };
 use crate::suggest::closest_word;
@@ -548,6 +548,19 @@ impl Checker {
                 {
                     self.file_type(&AssetSource::File(t.clone()), false, line)?;
                 }
+                if *prop == Prop::Picture
+                    && let ExprKind::Name(word) = &value.kind
+                    && self.word(word).is_none()
+                    && !scope.known.contains(word)
+                    && BUILTIN_PICTURES.contains(&word.as_str())
+                {
+                    let shape = match &thing.kind {
+                        ExprKind::Name(n) => n.as_str(),
+                        _ => "shape",
+                    };
+                    let message = PICTURE_NEEDS_QUOTES.replace("{shape}", shape).replace("{word}", word);
+                    return Err(MonsoonError::new(line, message));
+                }
                 self.expr(thing, scope)?;
                 self.expr(value, scope)?;
             }
@@ -725,6 +738,10 @@ impl Checker {
     /// A file must have the right extension; a built-in name must be in the table.
     fn file_type(&self, source: &AssetSource, sound: bool, line: usize) -> Result<(), MonsoonError> {
         if let AssetSource::File(file) = source {
+            // A built-in name written in quotes has no extension to check.
+            if !sound && !file.contains('.') && BUILTIN_PICTURES.contains(&file.as_str()) {
+                return Err(MonsoonError::new(line, PICTURE_QUOTED.replace("{word}", file)));
+            }
             let lower = file.to_lowercase();
             if sound && !(lower.ends_with(".wav") || lower.ends_with(".ogg")) {
                 return Err(MonsoonError::new(line, SOUND_TYPE.replace("{file}", file)));
@@ -761,6 +778,14 @@ impl Checker {
                 };
                 return Err(MonsoonError::new(line, message.replace("{word}", word)));
             }
+        }
+        // Music has no built-in names, so only a sound can be a built-in one in quotes.
+        if !music
+            && let AssetSource::File(file) = source
+            && !file.contains('.')
+            && BUILTIN_SOUNDS.contains(&file.as_str())
+        {
+            return Err(MonsoonError::new(line, SOUND_QUOTED.replace("{word}", file)));
         }
         self.file_type(source, true, line)
     }

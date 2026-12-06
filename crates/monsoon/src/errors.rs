@@ -73,6 +73,9 @@ pub const SOUND_UNKNOWN: &str = "Monsoon has no built-in sound called `{word}`. 
 pub const MUSIC_NONE: &str = "Monsoon doesn't have built-in music yet. Use your own music file, like `play music \"song.ogg\"`.";
 pub const PICTURE_TYPE: &str = "Monsoon can only use PNG pictures. Save {file} as a .png file and use that.";
 pub const SOUND_TYPE: &str = "Monsoon can only play WAV and OGG sounds. Save {file} as a .wav or .ogg file and use that.";
+pub const PICTURE_QUOTED: &str = "`{word}` is a built-in picture, so write it without quotes, like `picture {word}`.";
+pub const SOUND_QUOTED: &str = "`{word}` is a built-in sound, so write it without quotes, like `play sound {word}`.";
+pub const PICTURE_NEEDS_QUOTES: &str = "After `picture of`, put the picture's name in quotes, like `picture of {shape} = \"{word}\"`.";
 pub const PICTURE_WHAT: &str = "`picture` needs a picture name or a file name in quotes, like `picture knight` or `picture \"hero.png\"`.";
 pub const PICTURE_COLOUR: &str = "A picture keeps its own colours, so it can't be `{word}`. For a coloured shape, use `circle {word}` or `square {word}`.";
 pub const PLAY_WHAT: &str = "A `play` line looks like `play sound coin` or `play music \"song.ogg\"`.";

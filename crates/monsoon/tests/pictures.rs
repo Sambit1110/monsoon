@@ -259,3 +259,41 @@ fn the_new_ops_show_in_the_listing() {
         assert!(text.contains(want), "{want}\n{text}");
     }
 }
+
+// ---- built-in names written in the wrong way ----
+
+fn err_at(src: &str) -> (usize, String) { let e = compile(src).err().expect("should not compile"); (e.line, e.message) }
+
+#[test]
+fn a_built_in_picture_name_in_quotes_says_to_drop_the_quotes() {
+    let want = "`knight` is a built-in picture, so write it without quotes, like `picture knight`.".to_string();
+    assert_eq!(err_at("hero = picture \"knight\""), (1, want.clone()));
+    assert_eq!(err_at("b = circle red\nhero = picture \"knight\""), (2, want));
+    assert_eq!(compile("hero = picture \"knight\"").err().unwrap().try_instead, None);
+}
+#[test]
+fn a_built_in_sound_name_in_quotes_says_to_drop_the_quotes() {
+    assert_eq!(
+        err_at("b = circle red\nplay sound \"coin\""),
+        (2, "`coin` is a built-in sound, so write it without quotes, like `play sound coin`.".to_string())
+    );
+    // Music has no built-in names, and other quoted words keep the file-type message.
+    assert_eq!(err("b = circle red\nplay music \"coin\""), "Monsoon can only play WAV and OGG sounds. Save coin as a .wav or .ogg file and use that.");
+    assert_eq!(err("hero = picture \"zebra\""), "Monsoon can only use PNG pictures. Save zebra as a .png file and use that.");
+}
+#[test]
+fn picture_of_without_quotes_says_to_use_quotes() {
+    assert_eq!(
+        err_at("hero = picture knight\npicture of hero = rat"),
+        (2, "After `picture of`, put the picture's name in quotes, like `picture of hero = \"rat\"`.".to_string())
+    );
+    assert_eq!(
+        err("hero = picture knight\npicture of hero = heart"),
+        "After `picture of`, put the picture's name in quotes, like `picture of hero = \"heart\"`."
+    );
+}
+#[test]
+fn picture_of_with_a_variable_still_works() {
+    assert!(compile("hero = picture knight\np = \"rat\"\npicture of hero = p").is_ok());
+    assert!(compile("hero = picture knight\npicture of hero = \"rat\"").is_ok());
+}
