@@ -134,8 +134,33 @@ fn bouncing_ball_stays_on_the_screen_and_turns_around() {
             }
         }
     }
-    // The circle is 1 tile wide, so its centre stays about 0.5 tile in from each edge.
-    assert!(min_x > 0.0 && max_x < 640.0 && min_y > 0.0 && max_y < 480.0);
+    // The ball turns around at 1 tile from each edge, going a little past it (under 0.13 tile).
+    assert!(min_x >= 12.0 && max_x <= 628.0 && min_y >= 12.0 && max_y <= 468.0);
     assert!(min_x < 40.0 && max_x > 600.0, "{min_x} {max_x}");
     assert!(min_y < 40.0 && max_y > 440.0, "{min_y} {max_y}");
+}
+
+#[test]
+fn catch_the_star_player_cannot_leave_the_screen() {
+    let program = load("catch-the-star");
+    let mut game = new_game(&program);
+    let player_x = |out: &FrameOutput| {
+        out.draw.iter().find_map(|d| match d {
+            DrawItem::Square { x, .. } => Some(*x),
+            _ => None,
+        })
+    };
+    tick(&mut game, 0.0, &[]);
+    let (mut min_x, mut max_x) = (f64::MAX, f64::MIN);
+    for (key, frames) in [(Key::Left, 60), (Key::Right, 120)] {
+        for _ in 0..frames {
+            // The game may stop if a star is missed; the player still stays put.
+            let out = tick(&mut game, 0.1, &[key]);
+            if let Some(x) = player_x(&out) {
+                (min_x, max_x) = (min_x.min(x), max_x.max(x));
+            }
+        }
+    }
+    assert_eq!(min_x, 48.0 - 16.0); // centre at column 1.5
+    assert_eq!(max_x, (19.5 - 0.5) * 32.0);
 }

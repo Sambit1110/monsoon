@@ -60,7 +60,9 @@ monsoon bytecode hello.mon
 
 ### Make a game
 
-Monsoon is also for making games. Save this as `move-a-ball.mon`:
+Monsoon is also for making games. Games need Monsoon 0.2.0 or newer. If `monsoon run` doesn't open a window, run the install line again to get the latest version.
+
+Save this as `move-a-ball.mon`:
 
 ```
 # Move a ball with the arrow keys. Each press moves it one tile.
