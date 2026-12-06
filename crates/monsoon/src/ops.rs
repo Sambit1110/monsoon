@@ -392,9 +392,17 @@ fn number_for(word: &str, example: &str, v: &Value, line: usize) -> Res<f64> {
     }
 }
 
+/// A number for a position: it must be a finite number.
+fn finite_for(word: &str, example: &str, v: &Value, line: usize) -> Res<f64> {
+    let n = number_for(word, example, v, line)?;
+    if n.is_finite() { Ok(n) } else { fail(line, TOO_BIG) }
+}
+
 fn size_for(v: &Value, line: usize) -> Res<f64> {
     let size = number_for("size of", "size of ball = 2", v, line)?;
-    if size > 0.0 {
+    if size.is_infinite() || size.is_nan() {
+        fail(line, TOO_BIG)
+    } else if size > 0.0 {
         Ok(size)
     } else {
         fail(line, SIZE_POSITIVE)
@@ -438,12 +446,17 @@ pub fn move_shape(stage: &mut Engine, thing: &Value, dir: Dir, amount: &Value, l
     let id = shape_of("move", thing, stage, line)?;
     let n = number_for("move", "move ball left 1", amount, line)?;
     let t = stage.thing_mut(id);
-    match dir {
-        Dir::Left => t.x -= n,
-        Dir::Right => t.x += n,
-        Dir::Up => t.y -= n,
-        Dir::Down => t.y += n,
+    let (x, y) = match dir {
+        Dir::Left => (t.x - n, t.y),
+        Dir::Right => (t.x + n, t.y),
+        Dir::Up => (t.x, t.y - n),
+        Dir::Down => (t.x, t.y + n),
+    };
+    if !x.is_finite() || !y.is_finite() {
+        return fail(line, TOO_BIG);
     }
+    t.x = x;
+    t.y = y;
     Ok(())
 }
 
@@ -451,6 +464,9 @@ pub fn move_to(stage: &mut Engine, thing: &Value, x: &Value, y: &Value, line: us
     let id = shape_of("move", thing, stage, line)?;
     let x = number_for("move to", "move ball to 3, 4", x, line)?;
     let y = number_for("move to", "move ball to 3, 4", y, line)?;
+    if !x.is_finite() || !y.is_finite() {
+        return fail(line, TOO_BIG);
+    }
     let t = stage.thing_mut(id);
     t.x = x;
     t.y = y;
@@ -483,8 +499,8 @@ pub fn get_prop(stage: &Engine, prop: Prop, thing: &Value, line: usize) -> Res<V
 pub fn set_prop(stage: &mut Engine, prop: Prop, thing: &Value, value: &Value, line: usize) -> Res<()> {
     let id = shape_of(prop_word(prop), thing, stage, line)?;
     match prop {
-        Prop::X => stage.thing_mut(id).x = number_for("x of", "x of ball = 5", value, line)?,
-        Prop::Y => stage.thing_mut(id).y = number_for("y of", "y of ball = 5", value, line)?,
+        Prop::X => stage.thing_mut(id).x = finite_for("x of", "x of ball = 5", value, line)?,
+        Prop::Y => stage.thing_mut(id).y = finite_for("y of", "y of ball = 5", value, line)?,
         Prop::Size => stage.thing_mut(id).size = size_for(value, line)?,
         Prop::Colour => stage.thing_mut(id).colour = colour_for(value, line)?,
         Prop::Text => {

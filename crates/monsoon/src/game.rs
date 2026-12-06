@@ -23,6 +23,41 @@ const MESSAGE_SECONDS: f64 = 3.0;
 const MESSAGE_LINES: usize = 3;
 const BANNER: &str = "The game has ended. Press Esc to close.";
 
+/// Game logic runs at this many steps a second, whatever the screen's refresh rate.
+pub const STEPS_PER_SECOND: f64 = 60.0;
+/// The most steps one rendered frame may run; a longer pause drops the rest.
+const MAX_STEPS: usize = 6;
+/// One step, counted in millionths of a step so the sums stay exact.
+const STEP_UNITS: u64 = 1_000_000;
+
+/// Turns real time into whole game steps of 1/60 s. It never reads the clock;
+/// the window tells it how much real time has passed.
+#[derive(Debug, Clone, Default)]
+pub struct FixedStep {
+    /// Real time not yet used, in millionths of a step.
+    spare: u64,
+}
+
+impl FixedStep {
+    pub fn new() -> FixedStep {
+        FixedStep { spare: 0 }
+    }
+
+    /// How many steps are due after `real_dt` more seconds (at most 6).
+    /// Negative and NaN times count as 0.
+    pub fn steps(&mut self, real_dt: f64) -> usize {
+        if real_dt.is_finite() && real_dt > 0.0 {
+            let units = (real_dt.min(1000.0) * STEPS_PER_SECOND * STEP_UNITS as f64).round() as u64;
+            self.spare += units;
+        } else if real_dt == f64::INFINITY {
+            self.spare += 1000 * 60 * STEP_UNITS;
+        }
+        let due = (self.spare / STEP_UNITS) as usize;
+        self.spare %= STEP_UNITS;
+        due.min(MAX_STEPS)
+    }
+}
+
 /// What the window tells the game about one frame.
 #[derive(Debug, Clone, Default)]
 pub struct FrameInput {
@@ -168,7 +203,8 @@ impl<'p> Game<'p> {
         let extra = self.log.len().saturating_sub(MESSAGE_LINES);
         self.log.drain(..extra);
         let draw = self.build_draw(&state);
-        if state != GameState::Running {
+        // Only a stopped or failed game freezes; a finished one keeps fading its lines.
+        if matches!(state, GameState::Stopped | GameState::Failed(_)) {
             self.frozen = Some((draw.clone(), state.clone()));
         }
         FrameOutput { draw, printed, state }

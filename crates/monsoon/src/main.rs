@@ -7,6 +7,13 @@ use monsoon::terminal::{TerminalHost, write_stderr, write_stdout};
 use monsoon::window::{self, FromWindow, ToWindow};
 use std::sync::mpsc::{self, Receiver, Sender};
 
+/// The window title: the file's name, without the folders in front of it.
+fn window_title(file: &str) -> String {
+    std::path::Path::new(file)
+        .file_name()
+        .map_or_else(|| file.to_string(), |name| name.to_string_lossy().into_owned())
+}
+
 struct RealIo {
     host: TerminalHost,
     to_window: Sender<ToWindow>,
@@ -41,7 +48,7 @@ impl CliIo for RealIo {
         let mut random = TerminalHost::new();
         let mut game = Game::new(program, Box::new(move || random.random()));
         let open = ToWindow::Open {
-            title: file.to_string(),
+            title: window_title(file),
         };
         if self.to_window.send(open).is_err() {
             return 1;
@@ -116,4 +123,16 @@ fn main() {
     }
     write_stderr(&format!("{WORKER_PANIC}\n"));
     std::process::exit(1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::window_title;
+
+    #[test]
+    fn the_title_is_the_file_name() {
+        assert_eq!(window_title("examples/games/catch-the-star.mon"), "catch-the-star.mon");
+        assert_eq!(window_title("ball.mon"), "ball.mon");
+        assert_eq!(window_title(".."), "..");
+    }
 }

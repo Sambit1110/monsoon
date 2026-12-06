@@ -6,7 +6,7 @@
 use crate::ast::Key;
 use crate::engine::{Colour, DrawItem, COLUMNS, ROWS, TILE};
 use crate::errors::{NO_WINDOW, WORKER_PANIC};
-use crate::game::{FrameInput, FrameOutput};
+use crate::game::{FixedStep, FrameInput, FrameOutput, STEPS_PER_SECOND};
 use crate::terminal::write_stderr;
 use macroquad::prelude::*;
 use std::cell::Cell;
@@ -254,39 +254,51 @@ pub fn open(
         catch_unwind(AssertUnwindSafe(|| {
             macroquad::Window::from_config(conf, async move {
                 prevent_quit();
+                // Game logic runs at a fixed 60 steps a second, whatever the
+                // screen's refresh rate: real time becomes whole steps here.
+                let mut stepper = FixedStep::new();
+                let mut pending_clicks: Vec<(f64, f64)> = Vec::new();
+                let mut last: Option<FrameOutput> = None;
                 loop {
                     let step = catch_unwind(AssertUnwindSafe(|| {
                         if is_key_pressed(KeyCode::Escape) || is_quit_requested() {
                             return None;
                         }
                         let lb = letterbox(screen_width(), screen_height());
-                        let input = FrameInput {
-                            dt: get_frame_time() as f64,
-                            keys_down: keys_down(),
-                            clicks: clicks(&lb),
-                        };
-                        Some((lb, input))
+                        pending_clicks.extend(clicks(&lb));
+                        let mut due = stepper.steps(get_frame_time() as f64);
+                        if due == 0 && last.is_none() {
+                            due = 1;
+                        }
+                        Some((lb, due, keys_down()))
                     }));
                     let Ok(step) = step else {
                         broke(&rendered, &to_worker, &worker)
                     };
-                    let Some((lb, input)) = step else {
+                    let Some((lb, due, keys)) = step else {
                         let _ = to_worker.send(FromWindow::Quit);
                         finish(&worker);
                     };
-                    if to_worker.send(FromWindow::Frame(input)).is_err() {
-                        finish(&worker);
-                    }
-                    match from_worker.recv() {
-                        Ok(ToWindow::Frame(output)) => {
-                            if catch_unwind(AssertUnwindSafe(|| render(&output.draw, &lb)))
-                                .is_err()
-                            {
-                                broke(&rendered, &to_worker, &worker);
-                            }
-                            rendered.set(true);
+                    for i in 0..due {
+                        let input = FrameInput {
+                            dt: 1.0 / STEPS_PER_SECOND,
+                            keys_down: keys.clone(),
+                            // Clicks go with the first step only.
+                            clicks: if i == 0 { std::mem::take(&mut pending_clicks) } else { Vec::new() },
+                        };
+                        if to_worker.send(FromWindow::Frame(input)).is_err() {
+                            finish(&worker);
                         }
-                        _ => finish(&worker),
+                        match from_worker.recv() {
+                            Ok(ToWindow::Frame(output)) => last = Some(output),
+                            _ => finish(&worker),
+                        }
+                    }
+                    if let Some(output) = &last {
+                        if catch_unwind(AssertUnwindSafe(|| render(&output.draw, &lb))).is_err() {
+                            broke(&rendered, &to_worker, &worker);
+                        }
+                        rendered.set(true);
                     }
                     next_frame().await;
                 }

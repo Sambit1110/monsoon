@@ -1,7 +1,9 @@
 //! Random sources must never make the compiler or the VM panic.
 //! A `Step::Error` is fine; only a panic (or the "bug in Monsoon" message) fails.
 
+use monsoon::ast::Key;
 use monsoon::compile::compile;
+use monsoon::game::{FrameInput, Game, GameState};
 use monsoon::errors::OUR_BUG;
 use monsoon::engine::Engine;
 use monsoon::host::{Host, ScriptedHost};
@@ -282,4 +284,123 @@ fn wait_for_a_huge_time_is_recorded_not_a_panic() {
     assert_eq!(host.slept.len(), 1);
     assert!(host.slept[0] > 1e299);
     assert_eq!(host.transcript, vec!["done"]);
+}
+
+// ---- the game driver ----
+
+fn game_expr(rng: &mut Rng, huge: &str) -> String {
+    let leaves = [
+        "1", "0.5", "-3", "0", "speed", "n", "x of a", "y of b", "size of a", "x of t",
+        "random 1 to 20", "length of text of t",
+    ];
+    match rng.below(10) {
+        0..=2 => huge.to_string(),
+        3 => format!("{} + {}", rng.pick(&leaves), rng.pick(&leaves)),
+        4 => format!("{} * {}", rng.pick(&leaves), rng.pick(&leaves)),
+        5 => format!("{} - {}", rng.pick(&leaves), rng.pick(&leaves)),
+        _ => rng.pick(&leaves).to_string(),
+    }
+}
+
+fn game_statement(rng: &mut Rng, huge: &str, out: &mut String, indent: &str) {
+    let shape = |rng: &mut Rng| rng.pick(&["a", "b", "t"]);
+    let e = |rng: &mut Rng| game_expr(rng, huge);
+    let line = match rng.below(22) {
+        0..=3 => format!("move {} {} {}", shape(rng), rng.pick(&["left", "right", "up", "down"]), e(rng)),
+        4 => format!("move {} to {}, {}", shape(rng), e(rng), e(rng)),
+        5 => format!("x of {} = {}", shape(rng), e(rng)),
+        6 => format!("y of {} = {}", shape(rng), e(rng)),
+        7 => format!("size of {} = {}", shape(rng), e(rng)),
+        8 => format!("colour of {} = {}", shape(rng), rng.pick(&["red", "\"blue\"", "n", "\"mauve\""])),
+        9 => format!("text of {} = {}", shape(rng), rng.pick(&["\"hey\"", "n", "x of a"])),
+        10 => format!("print {}", e(rng)),
+        11 | 12 => format!("n = n + {}", e(rng)),
+        13 | 14 => format!("speed = speed * {}", rng.pick(&["2", "1000", "speed", "-1"])),
+        15 => format!("remove {}", shape(rng)),
+        16 => "stop".to_string(),
+        17 => format!("wait {} seconds", rng.pick(&["0", "0.05", "0.5"])),
+        18 => format!("if {} > {}\n{indent}    print n", e(rng), e(rng)),
+        20 => format!("move {0} right {1}\n{indent}move {0} right {1}\n{indent}move {0} left x of {0}", shape(rng), huge),
+        21 => format!("x of {0} = {1}\n{indent}x of {0} = x of {0} * 3\n{indent}move b left x of {0}", shape(rng), huge),
+        _ => format!("a = {}", rng.pick(&["circle red", "square blue at 3, 3", "text \"yo\"", "n"])),
+    };
+    out.push_str(indent);
+    out.push_str(&line);
+    out.push('\n');
+}
+
+fn game_source(rng: &mut Rng, huge: &str) -> String {
+    let mut src = String::new();
+    if rng.below(8) != 0 {
+        src.push_str("a = circle red\nb = square blue at 4, 4\nt = text \"hi\"\nspeed = 1\nn = 0\n");
+    }
+    for _ in 0..rng.below(4) {
+        game_statement(rng, huge, &mut src, "");
+    }
+    for _ in 0..rng.below(5) {
+        let head = match rng.below(10) {
+            0 => "when left key".to_string(),
+            1 => "when space key".to_string(),
+            2 => "when a key".to_string(),
+            3 => format!("when {} touches edge", rng.pick(&["a", "b", "t"])),
+            4 => format!("when a touches {}", rng.pick(&["b", "t", "a"])),
+            5 => format!("when {} is clicked", rng.pick(&["a", "b", "t"])),
+            6 => format!("every {} seconds", rng.pick(&["0.1", "1", "2"])),
+            _ => "forever".to_string(),
+        };
+        src.push_str(&head);
+        src.push('\n');
+        for _ in 0..(1 + rng.below(3)) {
+            game_statement(rng, huge, &mut src, "    ");
+        }
+    }
+    src
+}
+
+#[test]
+fn random_game_programs_never_panic_the_driver() {
+    let mut rng = Rng(SEED ^ 0x1234_5678_9abc_def1);
+    let huge = format!("1{}", "0".repeat(308));
+    let (mut compiled, mut failed) = (0, 0);
+    for _ in 0..1500 {
+        let src = game_source(&mut rng, &huge);
+        let program = match compile(&src) {
+            Ok(p) => p,
+            Err(e) if e.message == OUR_BUG => panic!("compile gave the bug message:\n{src}"),
+            Err(_) => continue,
+        };
+        compiled += 1;
+        let mut frame_rng = Rng(rng.next());
+        let mut randoms = Rng(rng.next());
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut game = Game::new(&program, Box::new(move || (randoms.next() % 1000) as f64 / 1000.0));
+            for _ in 0..120 {
+                let mut keys_down = Vec::new();
+                for key in [Key::Left, Key::Right, Key::Up, Key::Down, Key::Space, Key::Letter('a')] {
+                    if frame_rng.below(4) == 0 {
+                        keys_down.push(key);
+                    }
+                }
+                let clicks = if frame_rng.below(10) == 0 {
+                    vec![(frame_rng.below(700) as f64, frame_rng.below(520) as f64)]
+                } else {
+                    Vec::new()
+                };
+                let dt = frame_rng.below(250) as f64 / 1000.0;
+                let out = game.frame(&FrameInput { dt, keys_down, clicks });
+                if let GameState::Failed(e) = &out.state {
+                    return if e.message == OUR_BUG { Err("the driver gave the bug message") } else { Ok(true) };
+                }
+            }
+            Ok(false)
+        }));
+        match result {
+            Err(_) => panic!("a panic escaped the game driver:\n--- source ---\n{src}"),
+            Ok(Err(why)) => panic!("{why}:\n--- source ---\n{src}"),
+            Ok(Ok(did_fail)) => failed += usize::from(did_fail),
+        }
+    }
+    println!("random_game_programs: compiled {compiled} of 1500, ended in a runtime error {failed}");
+    assert!(compiled >= 300, "only {compiled} game programs compiled");
+    assert!(failed >= 20, "only {failed} game programs ended in a runtime error");
 }

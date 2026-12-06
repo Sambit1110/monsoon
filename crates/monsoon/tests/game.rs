@@ -214,3 +214,62 @@ fn the_print_log_stays_small_in_a_long_game() {
         }
     });
 }
+
+fn run_frames(src: &str, frames: usize) -> FrameOutput {
+    let p = compile(src).unwrap();
+    let mut g = Game::new(&p, Box::new(|| 0.0));
+    let mut out = tick(&mut g, 1.0 / 60.0, &[]);
+    for _ in 0..frames {
+        out = tick(&mut g, 1.0 / 60.0, &[]);
+    }
+    out
+}
+const TOO_BIG_TEXT: &str = "This number got too big for Monsoon to work with.";
+
+fn huge() -> String { format!("1{}", "0".repeat(308)) }
+
+#[test]
+fn a_position_that_runs_away_to_infinity_is_too_big_not_a_panic() {
+    let src = format!("ball = circle red\nforever\n    move ball right {0}", huge());
+    match run_frames(&src, 5).state { GameState::Failed(e) => assert_eq!(e.message, TOO_BIG_TEXT), s => panic!("{s:?}") }
+}
+#[test]
+fn moving_after_a_huge_position_never_panics_the_driver() {
+    let src = format!("b = circle red\nb2 = square red\nwhen b touches b2\n    print 1\nforever\n    move b right {0}\n    move b2 left x of b", huge());
+    match run_frames(&src, 5).state { GameState::Failed(e) => assert_eq!(e.message, TOO_BIG_TEXT), s => panic!("{s:?}") }
+}
+#[test]
+fn moving_or_setting_past_the_biggest_number_is_too_big() {
+    let h = huge();
+    for line in [
+        format!("move b right {h}\nmove b right {h}"),
+        format!("move b down {h}\nmove b down {h}"),
+        format!("x of b = {h}\nx of b = x of b + {h}"),
+        format!("move b to {h}, 1\nmove b right {h}"),
+    ] {
+        match run_frames(&format!("b = circle red\n{line}"), 1).state {
+            GameState::Failed(e) => assert_eq!(e.message, TOO_BIG_TEXT, "{line}"),
+            s => panic!("{line}: {s:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_finished_game_still_fades_its_printed_lines() {
+    with("print \"bye\"\nball = circle", |g| {
+        let first = tick(g, 0.0, &[]);
+        assert_eq!(first.state, GameState::Done);
+        assert!(first.draw.contains(&DrawItem::Messages(vec!["bye".into()])));
+        let mut last = first;
+        for _ in 0..31 { last = tick(g, 0.1, &[]); }
+        assert_eq!(last.state, GameState::Done);
+        assert!(!last.draw.iter().any(|d| matches!(d, DrawItem::Messages(_))));
+        assert!(last.printed.is_empty());
+    });
+}
+#[test]
+fn a_shape_pushed_to_infinity_and_back_never_panics_the_touch_check() {
+    let h = huge();
+    let src = format!("b = circle red\nc = square red\nwhen b touches c\n    print 1\nforever\n    move b right {h}\n    move b right {h}\n    move b left x of b\n    move c left x of b");
+    match run_frames(&src, 3).state { GameState::Failed(e) => assert_eq!(e.message, TOO_BIG_TEXT), s => panic!("{s:?}") }
+}
