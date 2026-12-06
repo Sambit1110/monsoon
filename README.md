@@ -90,4 +90,11 @@ monsoon run move-a-ball.mon
 
 A window opens with a red ball in it. Press the arrow keys to move the ball. Press Esc to close the window.
 
+Games can use pictures and sounds too. Monsoon comes with some built in:
+
+```
+hero = picture knight at 10.5, 8
+play sound coin
+```
+
 More games are in the [`examples/games/`](https://github.com/Sambit1110/monsoon/tree/main/examples/games) folder on GitHub.
