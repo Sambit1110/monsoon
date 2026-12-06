@@ -231,6 +231,8 @@ pub enum StmtKind {
     PlaySound(AssetSource),
     PlayMusic(AssetSource),
     StopMusic,
+    /// A picture on a line of its own, like `picture key at 3, 3`: made, but not named.
+    PictureLine(Expr),
     RemoveThing(Expr),
     Event {
         trigger: EventTrigger,

@@ -106,6 +106,8 @@ pub fn render(items: &[DrawItem], lb: &Letterbox) {
             DrawItem::Text { x, y, height, colour: c, text } => {
                 centred_text(text, lb.left + *x as f32 * s, lb.top + *y as f32 * s, *height as f32 * s, colour(*c));
             }
+            // Pictures are drawn from their textures once the window loads them.
+            DrawItem::Picture { .. } => {}
             DrawItem::Messages(lines) => {
                 let font_size = 16.0 * s;
                 let line_h = 20.0 * s;

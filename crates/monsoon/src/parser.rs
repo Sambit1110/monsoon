@@ -337,11 +337,8 @@ impl Parser<'_> {
                     StmtKind::Stop
                 }
             }
-            // A picture on its own line is made but not named; `picture` can't clash with a student's name.
-            "picture" => StmtKind::Assign {
-                name: "picture".to_string(),
-                value: self.expr()?,
-            },
+            // A picture on its own line is made but not named.
+            "picture" => StmtKind::PictureLine(self.expr()?),
             "play" => {
                 self.next();
                 let music = if self.eat_word("sound") {

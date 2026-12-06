@@ -194,7 +194,9 @@ fn scan_stmts(body: &[Stmt], f: &mut Scan) {
 fn scan_stmt(s: &Stmt, f: &mut Scan) {
     match &s.kind {
         StmtKind::Assign { value, .. } => scan_expr(value, f),
-        StmtKind::Print(v) | StmtKind::Wait(v) | StmtKind::GiveBack(v) => scan_expr(v, f),
+        StmtKind::Print(v) | StmtKind::Wait(v) | StmtKind::GiveBack(v) | StmtKind::PictureLine(v) => {
+            scan_expr(v, f)
+        }
         StmtKind::AskStmt(v) => {
             f.ask.get_or_insert(s.line);
             scan_expr(v, f);
@@ -438,7 +440,9 @@ impl Checker {
                 }
                 push_unique(&mut scope.known, name);
             }
-            StmtKind::Print(v) | StmtKind::AskStmt(v) | StmtKind::Wait(v) => self.expr(v, scope)?,
+            StmtKind::Print(v) | StmtKind::AskStmt(v) | StmtKind::Wait(v) | StmtKind::PictureLine(v) => {
+                self.expr(v, scope)?
+            }
             StmtKind::If {
                 branches,
                 else_body,

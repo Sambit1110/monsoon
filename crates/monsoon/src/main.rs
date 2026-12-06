@@ -58,6 +58,7 @@ impl CliIo for RealIo {
             let FrameOutput {
                 draw,
                 printed,
+                sounds,
                 state,
             } = game.frame(&input);
             for line in &printed {
@@ -72,6 +73,7 @@ impl CliIo for RealIo {
             let output = FrameOutput {
                 draw,
                 printed: Vec::new(),
+                sounds,
                 state,
             };
             if self.to_window.send(ToWindow::Frame(output)).is_err() {

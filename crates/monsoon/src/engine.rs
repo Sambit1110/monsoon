@@ -4,6 +4,7 @@
 //! tiles (`x` = column, `y` = row, from 1 at the top-left); the draw list is in
 //! view pixels, with `x, y` the centre of each item.
 
+use crate::assets::{AssetNames, PictureId, SoundId};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Pixels per tile.
@@ -23,6 +24,7 @@ pub enum ShapeKind {
     Circle,
     Square,
     Text,
+    Picture,
 }
 
 impl ShapeKind {
@@ -32,6 +34,7 @@ impl ShapeKind {
             ShapeKind::Circle => "circle",
             ShapeKind::Square => "square",
             ShapeKind::Text => "text",
+            ShapeKind::Picture => "picture",
         }
     }
 }
@@ -118,13 +121,19 @@ pub struct Thing {
     pub size: f64,
     pub text: String,
     pub removed: bool,
+    /// Which picture a picture shows (`None` for the other kinds).
+    pub picture: Option<PictureId>,
+    /// The game time of the last change of `x` or `y` (made is not moved).
+    pub moved_at: Option<f64>,
+    /// Facing left (only built-in characters ever change this).
+    pub flip: bool,
 }
 
 impl Thing {
     /// Half the width and half the height, in tiles.
     fn half_extent(&self) -> (f64, f64) {
         match self.kind {
-            ShapeKind::Circle | ShapeKind::Square => (self.size / 2.0, self.size / 2.0),
+            ShapeKind::Circle | ShapeKind::Square | ShapeKind::Picture => (self.size / 2.0, self.size / 2.0),
             ShapeKind::Text => {
                 let letters = self.text.graphemes(true).count() as f64;
                 (0.3 * self.size * letters / 2.0, 0.6 * self.size / 2.0)
@@ -140,15 +149,38 @@ pub enum DrawItem {
     Circle { x: f64, y: f64, diameter: f64, colour: Colour },
     Square { x: f64, y: f64, side: f64, colour: Colour },
     Text { x: f64, y: f64, height: f64, colour: Colour, text: String },
+    /// `y` already includes the bob; `side` is the box the picture fits in.
+    Picture { x: f64, y: f64, side: f64, picture: PictureId, flip: bool },
     Messages(Vec<String>),
     ErrorBox(String),
     Banner(String),
 }
 
+/// A sound command for the speakers, sent out with each frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SoundCmd {
+    Play(SoundId),
+    Music(SoundId),
+    StopMusic,
+}
+
+/// A thing counts as moving for this long after its position last changed, in seconds.
+const MOVING_FOR: f64 = 0.2;
+/// A moving character bobs on every other slot of this length, in seconds.
+const BOB_SLOT: f64 = 0.15;
+/// How far a bob lifts a character, in view pixels.
+const BOB_PIXELS: f64 = 2.0;
+/// The most `play sound` commands that go out in one frame.
+const MAX_SOUNDS: usize = 8;
+
 /// The shapes and the background.
 pub struct Engine {
     things: Vec<Thing>,
     background: Colour,
+    names: AssetNames,
+    /// The animation clock, in seconds of game time.
+    clock: f64,
+    sounds: Vec<SoundCmd>,
 }
 
 impl Default for Engine {
@@ -160,13 +192,100 @@ impl Default for Engine {
 impl Engine {
     /// An empty game with a black background.
     pub fn new() -> Engine {
-        Engine { things: Vec::new(), background: Colour::Black }
+        Engine::with_names(AssetNames::builtin())
+    }
+
+    /// An empty game that knows these picture and sound names.
+    pub fn with_names(names: AssetNames) -> Engine {
+        Engine { things: Vec::new(), background: Colour::Black, names, clock: 0.0, sounds: Vec::new() }
+    }
+
+    /// The picture and sound names this game knows.
+    pub fn names(&self) -> &AssetNames {
+        &self.names
+    }
+
+    /// Moves the animation clock on by `dt` seconds.
+    pub fn tick(&mut self, dt: f64) {
+        if dt.is_finite() && dt > 0.0 {
+            self.clock += dt;
+        }
     }
 
     /// Adds a shape and returns its id.
     pub fn make(&mut self, kind: ShapeKind, colour: Colour, size: f64, x: f64, y: f64, text: String) -> ThingId {
-        self.things.push(Thing { kind, colour, x, y, size, text, removed: false });
+        self.things.push(Thing {
+            kind,
+            colour,
+            x,
+            y,
+            size,
+            text,
+            removed: false,
+            picture: None,
+            moved_at: None,
+            flip: false,
+        });
         ThingId((self.things.len() - 1) as u32)
+    }
+
+    /// Adds a picture (in a `size` by `size` box) and returns its id.
+    pub fn make_picture(&mut self, picture: PictureId, size: f64, x: f64, y: f64) -> ThingId {
+        let id = self.make(ShapeKind::Picture, Colour::White, size, x, y, String::new());
+        self.thing_mut(id).picture = Some(picture);
+        id
+    }
+
+    fn animated(&self, picture: Option<PictureId>) -> bool {
+        picture.is_some_and(|p| self.names.pictures.get(p.0 as usize).is_some_and(|(_, a)| *a))
+    }
+
+    /// Puts a shape at a new place. A change of `x` or `y` counts as moving, and a
+    /// character turns to face the way `x` went (a move that only changes `y` keeps its facing).
+    pub fn set_position(&mut self, id: ThingId, x: f64, y: f64) {
+        let animated = self.animated(self.thing(id).picture);
+        let clock = self.clock;
+        let t = self.thing_mut(id);
+        if t.x == x && t.y == y {
+            return;
+        }
+        if animated {
+            if x < t.x {
+                t.flip = true;
+            } else if x > t.x {
+                t.flip = false;
+            }
+        }
+        t.x = x;
+        t.y = y;
+        t.moved_at = Some(clock);
+    }
+
+    /// Queues a sound command for the end of this frame.
+    pub fn queue_sound(&mut self, cmd: SoundCmd) {
+        self.sounds.push(cmd);
+    }
+
+    /// The sound commands for this frame, with the limits applied: at most 8 plays, the same
+    /// sound at most once, and of the music commands only the last one.
+    pub fn take_sounds(&mut self) -> Vec<SoundCmd> {
+        let queued = std::mem::take(&mut self.sounds);
+        let last_music = queued.iter().rposition(|c| !matches!(c, SoundCmd::Play(_)));
+        let mut out: Vec<SoundCmd> = Vec::new();
+        let mut plays = 0;
+        for (i, cmd) in queued.iter().enumerate() {
+            match cmd {
+                SoundCmd::Play(_) => {
+                    if plays < MAX_SOUNDS && !out.contains(cmd) {
+                        out.push(*cmd);
+                        plays += 1;
+                    }
+                }
+                _ if Some(i) == last_music => out.push(*cmd),
+                _ => {}
+            }
+        }
+        out
     }
 
     /// The shape with this id.
@@ -238,9 +357,22 @@ impl Engine {
         for t in self.things.iter().filter(|t| !t.removed) {
             let (x, y) = ((t.x - 0.5) * TILE, (t.y - 0.5) * TILE);
             let colour = t.colour;
+            if let Some(picture) = t.picture {
+                let animated = self.animated(Some(picture));
+                let moving = animated && t.moved_at.is_some_and(|at| self.clock - at < MOVING_FOR);
+                let bob = moving && (self.clock / BOB_SLOT).floor() % 2.0 == 1.0;
+                items.push(DrawItem::Picture {
+                    x,
+                    y: if bob { y - BOB_PIXELS } else { y },
+                    side: t.size * TILE,
+                    picture,
+                    flip: animated && t.flip,
+                });
+                continue;
+            }
             items.push(match t.kind {
                 ShapeKind::Circle => DrawItem::Circle { x, y, diameter: t.size * TILE, colour },
-                ShapeKind::Square => DrawItem::Square { x, y, side: t.size * TILE, colour },
+                ShapeKind::Square | ShapeKind::Picture => DrawItem::Square { x, y, side: t.size * TILE, colour },
                 ShapeKind::Text => DrawItem::Text {
                     x,
                     y,

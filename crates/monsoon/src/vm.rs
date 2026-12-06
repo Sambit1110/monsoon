@@ -1,6 +1,7 @@
 //! The stack machine that runs bytecode, a slice of instructions at a time.
 
 use crate::bytecode::{Chunk, Op, Program, Slot};
+use crate::engine::SoundCmd;
 use crate::errors::{MonsoonError, OUR_BUG, RUNAWAY};
 use crate::host::Host;
 use crate::ops;
@@ -543,6 +544,36 @@ impl<'p> Vm<'p> {
                 let v = self.pop()?;
                 let colour = ops::colour_for(&v, line)?;
                 host.stage().ok_or_else(|| self.bug())?.set_background(colour);
+            }
+            Op::MakePicture(c) => {
+                let y = self.pop()?;
+                let x = self.pop()?;
+                let size = self.pop()?;
+                let name = match chunk.constants.get(*c as usize) {
+                    Some(Value::Text(t)) => t.to_string(),
+                    _ => return Err(self.bug()),
+                };
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                let v = ops::make_picture(stage, &name, &size, &x, &y, line)?;
+                self.push(v);
+            }
+            Op::PlaySound(c) | Op::PlayMusic(c) => {
+                let name = match chunk.constants.get(*c as usize) {
+                    Some(Value::Text(t)) => t.to_string(),
+                    _ => return Err(self.bug()),
+                };
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                // A name the game has no sound for plays nothing.
+                if let Some(sound) = stage.names().sound(&name) {
+                    stage.queue_sound(if matches!(op, Op::PlayMusic(_)) {
+                        SoundCmd::Music(sound)
+                    } else {
+                        SoundCmd::Play(sound)
+                    });
+                }
+            }
+            Op::StopMusic => {
+                host.stage().ok_or_else(|| self.bug())?.queue_sound(SoundCmd::StopMusic);
             }
             Op::Wait => {
                 let v = self.pop()?;

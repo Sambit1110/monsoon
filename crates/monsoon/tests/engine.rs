@@ -85,3 +85,89 @@ fn a_removed_shape_never_touches_the_edge() {
     g.remove(a);
     assert!(!g.touching_edge(a));
 }
+
+// ---- pictures, the clock and sounds ----
+use monsoon::assets::{AssetNames, PictureId, SoundId};
+
+fn id(name: &str) -> PictureId { AssetNames::builtin().picture(name).unwrap() }
+fn picture_at(g: &Engine, t: ThingId) -> DrawItem { g.draw_list().into_iter().find(|d| matches!(d, DrawItem::Picture { .. })).unwrap_or_else(|| panic!("no picture for {t:?}")) }
+
+#[test]
+fn a_picture_is_drawn_in_its_size_by_size_box() {
+    let mut g = e();
+    let t = g.make_picture(id("knight"), 2.0, 3.0, 2.0);
+    assert_eq!(g.thing(t).kind, ShapeKind::Picture);
+    assert_eq!(g.thing(t).picture, Some(id("knight")));
+    assert_eq!(g.draw_list()[1], DrawItem::Picture { x: 80.0, y: 48.0, side: 64.0, picture: id("knight"), flip: false });
+    assert_eq!(g.names().picture_name(id("knight")), "knight");
+}
+#[test]
+fn a_character_bobs_two_pixels_on_odd_150ms_slots_while_moving() {
+    let mut g = e();
+    let t = g.make_picture(id("knight"), 1.0, 10.0, 8.0);
+    g.tick(0.16); // slot 1 (odd) but made, not moved
+    assert_eq!(picture_at(&g, t), DrawItem::Picture { x: 304.0, y: 240.0, side: 32.0, picture: id("knight"), flip: false });
+    g.set_position(t, 9.0, 8.0); // x went down: faces left
+    assert_eq!(picture_at(&g, t), DrawItem::Picture { x: 272.0, y: 238.0, side: 32.0, picture: id("knight"), flip: true });
+    g.tick(0.1); // clock 0.26, slot 1, 0.1 s since the move
+    assert!(matches!(picture_at(&g, t), DrawItem::Picture { y, .. } if y == 238.0));
+    g.tick(0.1); // clock 0.36, slot 2 (even)
+    assert!(matches!(picture_at(&g, t), DrawItem::Picture { y, flip: true, .. } if y == 240.0));
+    g.tick(0.1); // clock 0.46, slot 3 (odd) but 0.3 s since the move: still
+    assert!(matches!(picture_at(&g, t), DrawItem::Picture { y, flip: true, .. } if y == 240.0));
+}
+#[test]
+fn facing_follows_x_and_ignores_y() {
+    let mut g = e();
+    let t = g.make_picture(id("wizard"), 1.0, 5.0, 5.0);
+    g.set_position(t, 5.0, 4.0);
+    assert!(matches!(picture_at(&g, t), DrawItem::Picture { flip: false, .. }));
+    g.set_position(t, 4.0, 4.0);
+    assert!(matches!(picture_at(&g, t), DrawItem::Picture { flip: true, .. }));
+    g.set_position(t, 4.0, 6.0);
+    assert!(matches!(picture_at(&g, t), DrawItem::Picture { flip: true, .. }));
+    g.set_position(t, 5.0, 6.0);
+    assert!(matches!(picture_at(&g, t), DrawItem::Picture { flip: false, .. }));
+}
+#[test]
+fn a_coin_and_a_circle_never_bob_or_flip() {
+    let mut g = e();
+    let c = g.make_picture(id("coin"), 1.0, 5.0, 5.0);
+    g.tick(0.16);
+    g.set_position(c, 4.0, 5.0);
+    assert_eq!(picture_at(&g, c), DrawItem::Picture { x: 112.0, y: 144.0, side: 32.0, picture: id("coin"), flip: false });
+}
+#[test]
+fn a_picture_is_touched_and_clicked_by_its_whole_box() {
+    let mut g = e();
+    let p = g.make_picture(id("chest"), 2.0, 5.0, 5.0); // covers 4..6
+    let s = g.make(ShapeKind::Square, Colour::Red, 1.0, 6.6, 5.0, String::new()); // 6.1..7.1
+    assert!(!g.touching(p, s));
+    g.thing_mut(s).x = 6.3;
+    assert!(g.touching(p, s));
+    let c = g.make(ShapeKind::Circle, Colour::Red, 1.0, 6.4, 5.0, String::new()); // reaches 5.9
+    assert!(g.touching(p, c));
+    assert_eq!(g.hit(150.0, 150.0), Some(p)); // tile (5.2, 5.2) is inside the 4..6 box
+    assert_eq!(g.hit(10.0, 10.0), None);
+}
+#[test]
+fn queued_sounds_are_capped_and_not_repeated() {
+    let mut g = e();
+    for i in 0..12u16 { g.queue_sound(SoundCmd::Play(SoundId(i))); }
+    g.queue_sound(SoundCmd::Play(SoundId(0)));
+    let out = g.take_sounds();
+    assert_eq!(out, (0..8u16).map(|i| SoundCmd::Play(SoundId(i))).collect::<Vec<_>>());
+    assert!(g.take_sounds().is_empty(), "taking empties the queue");
+}
+#[test]
+fn only_the_last_music_command_counts() {
+    let mut g = e();
+    g.queue_sound(SoundCmd::Music(SoundId(1)));
+    g.queue_sound(SoundCmd::Play(SoundId(2)));
+    g.queue_sound(SoundCmd::StopMusic);
+    g.queue_sound(SoundCmd::Music(SoundId(3)));
+    assert_eq!(g.take_sounds(), vec![SoundCmd::Play(SoundId(2)), SoundCmd::Music(SoundId(3))]);
+    g.queue_sound(SoundCmd::Music(SoundId(1)));
+    g.queue_sound(SoundCmd::StopMusic);
+    assert_eq!(g.take_sounds(), vec![SoundCmd::StopMusic]);
+}
