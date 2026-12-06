@@ -295,3 +295,23 @@ fn nothing_ever_mentions_panicked() {
         assert_never_panicked(&run(args, b""));
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn no_display_on_linux_gives_a_plain_sentence() {
+    let path = temp_path("game.mon");
+    std::fs::write(&path, "ball = circle").unwrap();
+    let out = Command::new(BIN)
+        .args(["run", path.to_str().unwrap()])
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "Monsoon couldn't open a game window on this computer.\n"
+    );
+    assert!(out.stdout.is_empty());
+}

@@ -59,3 +59,8 @@ pub const ASK_IN_GAME: &str = "`ask` works in text programs, not in games.";
 // Game messages found while the game runs.
 pub const SIZE_POSITIVE: &str = "A size must be more than 0.";
 pub const TEXT_ONLY: &str = "Only a text shape has `text of`, like `label = text \"Hi\"`.";
+
+// The game window.
+pub const NO_WINDOW: &str = "Monsoon couldn't open a game window on this computer.";
+pub const WORKER_PANIC: &str =
+    "Something went wrong inside Monsoon. This is a bug in Monsoon, not in your code.";

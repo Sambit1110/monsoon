@@ -3,8 +3,15 @@
 //! Everything is laid out in view pixels (640 x 480) and scaled to the window
 //! with black bars around it. This is the only file that talks to macroquad.
 
+use crate::ast::Key;
 use crate::engine::{Colour, DrawItem, COLUMNS, ROWS, TILE};
+use crate::errors::{NO_WINDOW, WORKER_PANIC};
+use crate::game::{FrameInput, FrameOutput};
+use crate::terminal::write_stderr;
 use macroquad::prelude::*;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::mpsc::{Receiver, Sender};
+use std::thread::JoinHandle;
 
 const VIEW_W: f32 = (COLUMNS * TILE) as f32;
 const VIEW_H: f32 = (ROWS * TILE) as f32;
@@ -115,6 +122,146 @@ pub fn render(items: &[DrawItem], lb: &Letterbox) {
     draw_rectangle(lb.left + VIEW_W * s, 0.0, w, h, BLACK);
     draw_rectangle(0.0, 0.0, w, lb.top, BLACK);
     draw_rectangle(0.0, lb.top + VIEW_H * s, w, h, BLACK);
+}
+
+/// What the worker (which runs the game) tells the window.
+pub enum ToWindow {
+    /// Open the window with this title.
+    Open { title: String },
+    /// One frame to show.
+    Frame(FrameOutput),
+    /// The worker is finished with this exit code.
+    Done(i32),
+}
+
+/// What the window tells the worker.
+pub enum FromWindow {
+    Frame(FrameInput),
+    Quit,
+}
+
+const LETTERS: [(KeyCode, char); 26] = [
+    (KeyCode::A, 'a'), (KeyCode::B, 'b'), (KeyCode::C, 'c'), (KeyCode::D, 'd'),
+    (KeyCode::E, 'e'), (KeyCode::F, 'f'), (KeyCode::G, 'g'), (KeyCode::H, 'h'),
+    (KeyCode::I, 'i'), (KeyCode::J, 'j'), (KeyCode::K, 'k'), (KeyCode::L, 'l'),
+    (KeyCode::M, 'm'), (KeyCode::N, 'n'), (KeyCode::O, 'o'), (KeyCode::P, 'p'),
+    (KeyCode::Q, 'q'), (KeyCode::R, 'r'), (KeyCode::S, 's'), (KeyCode::T, 't'),
+    (KeyCode::U, 'u'), (KeyCode::V, 'v'), (KeyCode::W, 'w'), (KeyCode::X, 'x'),
+    (KeyCode::Y, 'y'), (KeyCode::Z, 'z'),
+];
+
+/// The keys Monsoon knows that are held down right now.
+fn keys_down() -> Vec<Key> {
+    let mut keys = Vec::new();
+    for (code, key) in [
+        (KeyCode::Left, Key::Left),
+        (KeyCode::Right, Key::Right),
+        (KeyCode::Up, Key::Up),
+        (KeyCode::Down, Key::Down),
+        (KeyCode::Space, Key::Space),
+    ] {
+        if is_key_down(code) {
+            keys.push(key);
+        }
+    }
+    for (code, letter) in LETTERS {
+        if is_key_down(code) {
+            keys.push(Key::Letter(letter));
+        }
+    }
+    keys
+}
+
+/// Left-clicks this frame, in view pixels. Clicks on the black bars are dropped.
+fn clicks(lb: &Letterbox) -> Vec<(f64, f64)> {
+    if !is_mouse_button_pressed(MouseButton::Left) {
+        return Vec::new();
+    }
+    let (mx, my) = mouse_position();
+    let (x, y) = to_view(lb, mx, my);
+    if (0.0..VIEW_W as f64).contains(&x) && (0.0..VIEW_H as f64).contains(&y) {
+        vec![(x, y)]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Ends the program once the worker has finished.
+fn finish(worker: JoinHandle<i32>) -> ! {
+    let code = worker.join().unwrap_or_else(|_| {
+        write_stderr(&format!("{WORKER_PANIC}\n"));
+        1
+    });
+    std::process::exit(code);
+}
+
+fn bug_exit() -> ! {
+    write_stderr(&format!("{WORKER_PANIC}\n"));
+    std::process::exit(1);
+}
+
+/// Opens the game window on the main thread and runs it until Esc or close.
+/// The game itself runs on the worker, which answers each frame sent to it.
+pub fn open(
+    title: String,
+    to_worker: Sender<FromWindow>,
+    from_worker: Receiver<ToWindow>,
+    worker: JoinHandle<i32>,
+) -> ! {
+    if cfg!(target_os = "linux")
+        && std::env::var_os("DISPLAY").is_none()
+        && std::env::var_os("WAYLAND_DISPLAY").is_none()
+    {
+        write_stderr(&format!("{NO_WINDOW}\n"));
+        let _ = to_worker.send(FromWindow::Quit);
+        let _ = worker.join();
+        std::process::exit(1);
+    }
+    let conf = Conf {
+        window_title: title,
+        window_width: VIEW_W as i32,
+        window_height: VIEW_H as i32,
+        window_resizable: true,
+        ..Default::default()
+    };
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        macroquad::Window::from_config(conf, async move {
+            prevent_quit();
+            loop {
+                let step = catch_unwind(AssertUnwindSafe(|| {
+                    if is_key_pressed(KeyCode::Escape) || is_quit_requested() {
+                        return None;
+                    }
+                    let lb = letterbox(screen_width(), screen_height());
+                    let input = FrameInput {
+                        dt: get_frame_time() as f64,
+                        keys_down: keys_down(),
+                        clicks: clicks(&lb),
+                    };
+                    Some((lb, input))
+                }));
+                let Ok(step) = step else { bug_exit() };
+                let Some((lb, input)) = step else {
+                    let _ = to_worker.send(FromWindow::Quit);
+                    finish(worker);
+                };
+                if to_worker.send(FromWindow::Frame(input)).is_err() {
+                    finish(worker);
+                }
+                match from_worker.recv() {
+                    Ok(ToWindow::Frame(output)) => {
+                        if catch_unwind(AssertUnwindSafe(|| render(&output.draw, &lb))).is_err() {
+                            bug_exit();
+                        }
+                    }
+                    _ => finish(worker),
+                }
+                next_frame().await;
+            }
+        });
+    }));
+    let _ = outcome;
+    bug_exit()
 }
 
 #[cfg(test)]
