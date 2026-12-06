@@ -67,11 +67,24 @@ pub enum ExprKind {
         at: Option<(Box<Expr>, Box<Expr>)>,
         text: Option<Box<Expr>>,
     },
+    /// `picture knight` or `picture "hero.png"`, with the options the student gave.
+    Picture {
+        source: AssetSource,
+        size: Option<Box<Expr>>,
+        at: Option<(Box<Expr>, Box<Expr>)>,
+    },
     /// `x of ball`, `colour of ball`, ...
     Prop {
         prop: Prop,
         thing: Box<Expr>,
     },
+}
+
+/// Where a picture or sound comes from: a built-in name, or a file named in quotes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AssetSource {
+    BuiltIn(String),
+    File(String),
 }
 
 /// A property of a shape.
@@ -82,6 +95,7 @@ pub enum Prop {
     Size,
     Colour,
     Text,
+    Picture,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,6 +228,9 @@ pub enum StmtKind {
         value: Expr,
     },
     Background(Expr),
+    PlaySound(AssetSource),
+    PlayMusic(AssetSource),
+    StopMusic,
     RemoveThing(Expr),
     Event {
         trigger: EventTrigger,

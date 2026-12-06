@@ -971,3 +971,81 @@ fn g9_ask_does_not_work_in_games() {
         want(2, "`ask` works in text programs, not in games.", None)
     );
 }
+
+// ---- pictures and sound: compile-time messages ----
+
+#[test]
+fn ps1_unknown_builtin_picture() {
+    assert_eq!(
+        compile_says("hero = picture knigt"),
+        want(1, "Monsoon has no built-in picture called `knigt`. Did you mean `knight`?", None)
+    );
+    assert_eq!(
+        compile_says("hero = picture zebra"),
+        want(
+            1,
+            "Monsoon has no built-in picture called `zebra`. To use your own picture, write its file name in quotes, like `picture \"zebra.png\"`.",
+            None
+        )
+    );
+}
+
+#[test]
+fn ps2_unknown_builtin_sound() {
+    assert_eq!(
+        compile_says("b = circle red\nplay sound con"),
+        want(2, "Monsoon has no built-in sound called `con`. Did you mean `coin`?", None)
+    );
+    assert_eq!(
+        compile_says("b = circle red\nplay sound zebra"),
+        want(
+            2,
+            "Monsoon has no built-in sound called `zebra`. To use your own sound, write its file name in quotes, like `play sound \"zebra.wav\"`.",
+            None
+        )
+    );
+}
+
+#[test]
+fn ps3_music_and_file_types() {
+    assert_eq!(
+        compile_says("b = circle red\nplay music forest"),
+        want(2, "Monsoon doesn't have built-in music yet. Use your own music file, like `play music \"song.ogg\"`.", None)
+    );
+    assert_eq!(
+        compile_says("hero = picture \"hero.jpg\""),
+        want(1, "Monsoon can only use PNG pictures. Save hero.jpg as a .png file and use that.", None)
+    );
+    assert_eq!(
+        compile_says("b = circle red\nplay sound \"jump.mp3\""),
+        want(2, "Monsoon can only play WAV and OGG sounds. Save jump.mp3 as a .wav or .ogg file and use that.", None)
+    );
+}
+
+#[test]
+fn ps4_picture_and_play_shapes() {
+    assert_eq!(
+        compile_says("hero = picture"),
+        want(1, "`picture` needs a picture name or a file name in quotes, like `picture knight` or `picture \"hero.png\"`.", None)
+    );
+    assert_eq!(
+        compile_says("hero = picture knight red"),
+        want(1, "A picture keeps its own colours, so it can't be `red`. For a coloured shape, use `circle red` or `square red`.", None)
+    );
+    assert_eq!(
+        compile_says("play coin"),
+        want(1, "A `play` line looks like `play sound coin` or `play music \"song.ogg\"`.", None)
+    );
+}
+
+#[test]
+fn ps5_play_needs_a_game() {
+    assert_eq!(
+        compile_says("print 1\nplay sound coin"),
+        want(2, "`play` works in games. To make a game, add a picture or a shape, like `hero = picture knight`.", None)
+    );
+    assert_eq!(
+        compile_says("print 1\nstop music"),
+        want(2, "`stop music` works in games. To make a game, add a picture or a shape, like `hero = picture knight`.", None)
+    );
+}

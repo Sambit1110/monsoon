@@ -41,6 +41,10 @@ pub const GAME_WORDS: &[&str] = &[
     "clicked",
     "every",
     "forever",
+    "picture",
+    "play",
+    "sound",
+    "music",
 ];
 
 /// Every Monsoon word other than the game words and colours.

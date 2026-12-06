@@ -64,3 +64,16 @@ pub const TEXT_ONLY: &str = "Only a text shape has `text of`, like `label = text
 pub const NO_WINDOW: &str = "Monsoon couldn't open a game window on this computer.";
 pub const WORKER_PANIC: &str =
     "Something went wrong inside Monsoon. This is a bug in Monsoon, not in your code.";
+
+// Picture and sound messages found while reading the program.
+pub const PICTURE_UNKNOWN_HINT: &str = "Monsoon has no built-in picture called `{word}`. Did you mean `{suggestion}`?";
+pub const PICTURE_UNKNOWN: &str = "Monsoon has no built-in picture called `{word}`. To use your own picture, write its file name in quotes, like `picture \"{word}.png\"`.";
+pub const SOUND_UNKNOWN_HINT: &str = "Monsoon has no built-in sound called `{word}`. Did you mean `{suggestion}`?";
+pub const SOUND_UNKNOWN: &str = "Monsoon has no built-in sound called `{word}`. To use your own sound, write its file name in quotes, like `play sound \"{word}.wav\"`.";
+pub const MUSIC_NONE: &str = "Monsoon doesn't have built-in music yet. Use your own music file, like `play music \"song.ogg\"`.";
+pub const PICTURE_TYPE: &str = "Monsoon can only use PNG pictures. Save {file} as a .png file and use that.";
+pub const SOUND_TYPE: &str = "Monsoon can only play WAV and OGG sounds. Save {file} as a .wav or .ogg file and use that.";
+pub const PICTURE_WHAT: &str = "`picture` needs a picture name or a file name in quotes, like `picture knight` or `picture \"hero.png\"`.";
+pub const PICTURE_COLOUR: &str = "A picture keeps its own colours, so it can't be `{word}`. For a coloured shape, use `circle {word}` or `square {word}`.";
+pub const PLAY_WHAT: &str = "A `play` line looks like `play sound coin` or `play music \"song.ogg\"`.";
+pub const GAMES_ONLY: &str = "`{word}` works in games. To make a game, add a picture or a shape, like `hero = picture knight`.";

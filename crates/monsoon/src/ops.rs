@@ -480,6 +480,7 @@ fn prop_word(prop: Prop) -> &'static str {
         Prop::Size => "size of",
         Prop::Colour => "colour of",
         Prop::Text => "text of",
+        Prop::Picture => "picture of",
     }
 }
 
@@ -493,6 +494,8 @@ pub fn get_prop(stage: &Engine, prop: Prop, thing: &Value, line: usize) -> Res<V
         Prop::Colour => Value::Text(t.colour.name().into()),
         Prop::Text if t.kind == ShapeKind::Text => Value::Text(t.text.as_str().into()),
         Prop::Text => return fail(line, TEXT_ONLY),
+        // Placeholder until the pictures runtime arrives.
+        Prop::Picture => return fail(line, crate::errors::OUR_BUG),
     })
 }
 
@@ -509,6 +512,8 @@ pub fn set_prop(stage: &mut Engine, prop: Prop, thing: &Value, value: &Value, li
             }
             stage.thing_mut(id).text = show(value, line)?;
         }
+        // Placeholder until the pictures runtime arrives.
+        Prop::Picture => return fail(line, crate::errors::OUR_BUG),
     }
     Ok(())
 }

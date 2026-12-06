@@ -688,6 +688,7 @@ mod tests {
             global_names: vec![],
             events: vec![],
             is_game: false,
+            files: vec![],
         };
         let mut vm = Vm::new(&program);
         let mut host = ScriptedHost::new(&[]);

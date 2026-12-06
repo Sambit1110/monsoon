@@ -1,7 +1,7 @@
 //! The instructions the VM runs, the compiler that makes them, and the listing that shows them.
 
 use crate::ast::{
-    BinOp, CompareOp, Dir, EventOther, EventTrigger, Expr, ExprKind, Key, LogicOp, Prop, Stmt,
+    AssetSource, BinOp, CompareOp, Dir, EventOther, EventTrigger, Expr, ExprKind, Key, LogicOp, Prop, Stmt,
     StmtKind,
 };
 use crate::checker::{CheckedProgram, assigned_names};
@@ -146,6 +146,22 @@ pub struct Program {
     pub global_names: Vec<String>,
     pub events: Vec<EventChunk>,
     pub is_game: bool,
+    /// Every picture and sound file the program names, first use only, in source order.
+    pub files: Vec<FileUse>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    Picture,
+    Sound,
+}
+
+/// A file a program names in quotes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileUse {
+    pub kind: FileKind,
+    pub file: String,
+    pub line: usize,
 }
 
 // ---- compiler ----
@@ -232,6 +248,7 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
         global_names: checked.globals.clone(),
         events,
         is_game: checked.is_game,
+        files: checked.files.clone(),
     })
 }
 
@@ -270,6 +287,7 @@ fn prop_word(p: Prop) -> &'static str {
         Prop::Size => "size",
         Prop::Colour => "colour",
         Prop::Text => "text",
+        Prop::Picture => "picture",
     }
 }
 
@@ -528,6 +546,8 @@ impl<'a> Compiler<'a> {
                 self.expr(e);
                 self.emit(Op::Background, line);
             }
+            // Placeholder until the pictures and sound runtime arrives: these do nothing yet.
+            StmtKind::PlaySound(_) | StmtKind::PlayMusic(_) | StmtKind::StopMusic => {}
             StmtKind::RemoveThing(e) => {
                 self.expr(e);
                 self.emit(Op::RemoveThing, line);
@@ -687,6 +707,12 @@ impl<'a> Compiler<'a> {
                     }
                 }
                 self.emit(Op::MakeShape(*shape), line);
+            }
+            // Placeholder until the pictures runtime arrives: a picture is just its name for now.
+            ExprKind::Picture { source, .. } => {
+                let (AssetSource::BuiltIn(n) | AssetSource::File(n)) = source;
+                let c = self.constant(Value::Text(n.as_str().into()));
+                self.emit(Op::Constant(c), line);
             }
             ExprKind::Prop { prop, thing } => {
                 self.expr(thing);
