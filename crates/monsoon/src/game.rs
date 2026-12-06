@@ -132,6 +132,11 @@ impl<'p> Game<'p> {
         }
     }
 
+    /// How many printed lines are still remembered for the screen (at most 3).
+    pub fn log_len(&self) -> usize {
+        self.log.len()
+    }
+
     /// Runs one screen frame.
     pub fn frame(&mut self, input: &FrameInput) -> FrameOutput {
         if let Some((draw, state)) = &self.frozen {
@@ -157,6 +162,11 @@ impl<'p> Game<'p> {
         for line in &printed {
             self.log.push((self.clock, line.clone()));
         }
+        // Keep only what the screen can show: lines under 3 s old, the latest 3.
+        let clock = self.clock;
+        self.log.retain(|(at, _)| clock - at < MESSAGE_SECONDS);
+        let extra = self.log.len().saturating_sub(MESSAGE_LINES);
+        self.log.drain(..extra);
         let draw = self.build_draw(&state);
         if state != GameState::Running {
             self.frozen = Some((draw.clone(), state.clone()));

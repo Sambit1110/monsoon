@@ -787,7 +787,7 @@ mod tasks {
             last = vm.start_event(0);
             assert_eq!(vm.run_task(last, &mut host, 100), Step::EventDone);
         }
-        assert!(vm.live_tasks() <= 2, "{}", vm.live_tasks());
+        assert_eq!(vm.live_tasks(), 1); // only main
         assert_eq!(vm.run_task(last, &mut host, 100), Step::EventDone);
         assert_eq!(vm.start_event(0), last + 1);
     }

@@ -31,12 +31,15 @@ fn forever_starts_after_the_top_level_lines() {
 fn a_held_key_fires_on_press_then_every_eighth_of_a_second() {
     with("n = 0\nwhen right key\n    n = n + 1\nforever\n    if n is 4\n        print \"four\"", |g| {
         tick(g, 0.0, &[]); // top level
-        let mut printed = vec![];
-        // Frames of 1/16 s: fires at the press, then 1/8 s later, and so on (n is 4 at frame 7).
-        for _ in 0..8 { printed.extend(tick(g, 0.0625, &[Key::Right]).printed); }
-        tick(g, 0.0, &[]);
-        printed.extend(tick(g, 0.0, &[]).printed);
-        assert_eq!(printed.first().map(String::as_str), Some("four"));
+        // Frames of 1/16 s: n is 1 at the press (frame 1), then 2, 3, 4 at frames 3, 5, 7.
+        let mut first_four = None;
+        for frame in 1..=8 {
+            let out = tick(g, 0.0625, &[Key::Right]);
+            if first_four.is_none() && out.printed.first().map(String::as_str) == Some("four") {
+                first_four = Some(frame);
+            }
+        }
+        assert_eq!(first_four, Some(7));
     });
 }
 #[test]
@@ -197,5 +200,17 @@ fn touching_the_edge_fires_when_it_starts() {
         let mut printed = vec![];
         for _ in 0..3 { printed.extend(tick(g, 0.01, &[]).printed); }
         assert_eq!(printed, vec!["edge"]);
+    });
+}
+#[test]
+fn the_print_log_stays_small_in_a_long_game() {
+    with("forever\n    print \"tick\"", |g| {
+        tick(g, 0.0, &[]);
+        for _ in 0..1000 {
+            let out = tick(g, 0.016, &[]);
+            assert!(g.log_len() <= 3);
+            let shown = out.draw.iter().find_map(|d| match d { DrawItem::Messages(m) => Some(m.len()), _ => None });
+            assert!(shown.unwrap() <= 3);
+        }
     });
 }
