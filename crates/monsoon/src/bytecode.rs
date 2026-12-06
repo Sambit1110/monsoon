@@ -80,6 +80,8 @@ pub enum Op {
     Stop,
     Wait,
     End,
+    /// The end of an event block's chunk.
+    EndEvent,
 }
 
 #[derive(Debug, Clone)]
@@ -94,11 +96,38 @@ pub struct Chunk {
     pub local_names: Vec<String>,
 }
 
+/// What the other side of a `touches` is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Other {
+    /// A shape, by its global slot.
+    Thing(u32),
+    Edge,
+}
+
+/// What starts an event block. The `u32`s are global slots.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Trigger {
+    Key(crate::ast::Key),
+    Touches { thing: u32, other: Other },
+    Clicked(u32),
+    Every(f64),
+    Forever,
+}
+
+/// An event block: when it runs, and what it does.
+#[derive(Debug, Clone)]
+pub struct EventChunk {
+    pub trigger: Trigger,
+    pub chunk: Chunk,
+}
+
 #[derive(Debug, Clone)]
 pub struct Program {
     pub main: Chunk,
     pub words: Vec<Chunk>,
     pub global_names: Vec<String>,
+    pub events: Vec<EventChunk>,
+    pub is_game: bool,
 }
 
 // ---- compiler ----
@@ -143,6 +172,8 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
         main: c.chunk,
         words,
         global_names: checked.globals.clone(),
+        events: Vec::new(),
+        is_game: false,
     })
 }
 
@@ -591,6 +622,7 @@ fn op_text(program: &Program, chunk: &Chunk, op: &Op) -> String {
         Op::Stop => "stop".into(),
         Op::Wait => "wait".into(),
         Op::End => "end".into(),
+        Op::EndEvent => "end of event".into(),
     }
 }
 

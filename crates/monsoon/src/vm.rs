@@ -10,6 +10,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 /// The most frames (main counts as one) before a program is runaway recursion.
 pub const MAX_FRAMES: usize = 10_000;
 
+/// Which task: 0 is main, the rest are event runs.
+pub type TaskId = usize;
+
 /// How many instructions `run_program` lets the VM run before it gets control back.
 const SLICE: usize = 10_000;
 
@@ -26,6 +29,8 @@ pub enum Step {
     Error(MonsoonError),
     /// The instruction budget is used up; `run` again to carry on.
     SliceUsed,
+    /// An event task reached the end of its block.
+    EventDone,
 }
 
 /// How a whole run ended.
@@ -58,18 +63,50 @@ struct Frame<'p> {
     back: Option<Return>,
 }
 
-/// A running program. Frames live on a `Vec`, never on Rust's stack.
-pub struct Vm<'p> {
-    program: &'p Program,
+/// One line of running code: its own frames, value stack, current line and wait state.
+struct Task<'p> {
     frames: Vec<Frame<'p>>,
     stack: Vec<Value>,
-    globals: Vec<Option<Value>>,
     /// The line of the instruction running now.
     line: usize,
     /// The prompt of an `ask` still waiting for `answer`.
     asking: Option<String>,
-    /// Set once the program has finished or failed; `run` then gives it back every time.
+    /// Set once the task has finished; asking again gives it back every time.
     done: Option<Step>,
+    /// True for an event run, which ends at `EndEvent`.
+    event: bool,
+}
+
+impl<'p> Task<'p> {
+    fn new(chunk: &'p Chunk, event: bool) -> Task<'p> {
+        Task {
+            frames: vec![Frame {
+                chunk,
+                pc: 0,
+                locals: Vec::new(),
+                base: 0,
+                back: None,
+            }],
+            stack: Vec::new(),
+            line: chunk.lines.first().copied().unwrap_or(1),
+            asking: None,
+            done: None,
+            event,
+        }
+    }
+}
+
+/// A running program. Frames live on a `Vec`, never on Rust's stack.
+pub struct Vm<'p> {
+    program: &'p Program,
+    /// Every task, by id. The running one is swapped out into `task` while it runs.
+    tasks: Vec<Task<'p>>,
+    task: Task<'p>,
+    globals: Vec<Option<Value>>,
+    /// Set once a `stop` has run in any task.
+    stopped: bool,
+    /// The first error in any task; every task then gives it back.
+    failed: Option<Step>,
 }
 
 type Res<T> = Result<T, MonsoonError>;
@@ -84,48 +121,80 @@ impl<'p> Vm<'p> {
     pub fn new(program: &'p Program) -> Vm<'p> {
         Vm {
             program,
-            frames: vec![Frame {
-                chunk: &program.main,
-                pc: 0,
-                locals: Vec::new(),
-                base: 0,
-                back: None,
-            }],
-            stack: Vec::new(),
+            tasks: vec![Task::new(&program.main, false)],
+            task: Task::new(&program.main, false),
             globals: vec![None; program.global_names.len()],
-            line: program.main.lines.first().copied().unwrap_or(1),
-            asking: None,
-            done: None,
+            stopped: false,
+            failed: None,
         }
     }
 
-    /// Run at most `budget` instructions. Uses only `host.show` and `host.random`.
+    /// Start a new run of event block `event`; its id is never reused.
+    pub fn start_event(&mut self, event: usize) -> TaskId {
+        let chunk = &self.program.events[event].chunk;
+        self.tasks.push(Task::new(chunk, true));
+        self.tasks.len() - 1
+    }
+
+    /// What a global holds, if it has a value.
+    pub fn global(&self, slot: u32) -> Option<&Value> {
+        self.globals.get(slot as usize).and_then(|v| v.as_ref())
+    }
+
+    /// True once a `stop` has run in any task.
+    pub fn stopped(&self) -> bool {
+        self.stopped
+    }
+
+    /// Run the main task for at most `budget` instructions.
     pub fn run(&mut self, host: &mut dyn Host, budget: usize) -> Step {
-        if let Some(step) = &self.done {
+        self.run_task(0, host, budget)
+    }
+
+    /// Run `task` for at most `budget` instructions. Uses only `host.show` and `host.random`.
+    pub fn run_task(&mut self, id: TaskId, host: &mut dyn Host, budget: usize) -> Step {
+        if id >= self.tasks.len() {
+            return Step::EventDone;
+        }
+        if let Some(step) = &self.failed {
             return step.clone();
         }
-        if let Some(prompt) = &self.asking {
+        if self.stopped {
+            return Step::Finished;
+        }
+        if let Some(step) = &self.tasks[id].done {
+            return step.clone();
+        }
+        if let Some(prompt) = &self.tasks[id].asking {
             return Step::Ask(prompt.clone());
         }
-        // The last line of defence: a bug in the VM becomes R9, never a panic the student sees.
-        let result = catch_unwind(AssertUnwindSafe(|| self.slice(host, budget)));
-        let step = match result {
-            Ok(Ok(step)) => step,
-            Ok(Err(e)) => Step::Error(e),
-            Err(_) => Step::Error(MonsoonError::new(self.line, OUR_BUG)),
-        };
+        std::mem::swap(&mut self.task, &mut self.tasks[id]);
+        let step = self.guarded_slice(host, budget);
+        std::mem::swap(&mut self.task, &mut self.tasks[id]);
+        let task = &mut self.tasks[id];
         match &step {
-            Step::Finished | Step::Error(_) => self.done = Some(step.clone()),
-            Step::Ask(prompt) => self.asking = Some(prompt.clone()),
+            Step::Finished | Step::EventDone => task.done = Some(step.clone()),
+            Step::Error(_) => self.failed = Some(step.clone()),
+            Step::Ask(prompt) => task.asking = Some(prompt.clone()),
             Step::Wait(_) | Step::SliceUsed => {}
         }
         step
     }
 
+    fn guarded_slice(&mut self, host: &mut dyn Host, budget: usize) -> Step {
+        // The last line of defence: a bug in the VM becomes R9, never a panic the student sees.
+        let result = catch_unwind(AssertUnwindSafe(|| self.slice(host, budget)));
+        match result {
+            Ok(Ok(step)) => step,
+            Ok(Err(e)) => Step::Error(e),
+            Err(_) => Step::Error(MonsoonError::new(self.task.line, OUR_BUG)),
+        }
+    }
     /// Give the waiting `ask` its answer: a number when it looks like one, otherwise the text.
     pub fn answer(&mut self, typed: &str) {
-        if self.asking.take().is_some() {
-            self.stack.push(to_answer(typed));
+        let main = &mut self.tasks[0];
+        if main.asking.take().is_some() {
+            main.stack.push(to_answer(typed));
         }
     }
 
@@ -139,26 +208,31 @@ impl<'p> Vm<'p> {
     }
 
     fn bug(&self) -> MonsoonError {
-        MonsoonError::new(self.line, OUR_BUG)
+        MonsoonError::new(self.task.line, OUR_BUG)
     }
 
     fn top(&mut self) -> &mut Frame<'p> {
-        let i = self.frames.len() - 1;
-        &mut self.frames[i]
+        let i = self.task.frames.len() - 1;
+        &mut self.task.frames[i]
     }
 
     fn pop(&mut self) -> Res<Value> {
-        self.stack.pop().ok_or_else(|| self.bug())
+        self.task.stack.pop().ok_or_else(|| self.bug())
     }
 
     fn push(&mut self, v: Value) {
-        self.stack.push(v);
+        self.task.stack.push(v);
     }
 
     /// The value stack's top `n` values, oldest first, taken off the stack.
     fn take(&mut self, n: usize) -> Res<Vec<Value>> {
-        let at = self.stack.len().checked_sub(n).ok_or_else(|| self.bug())?;
-        Ok(self.stack.split_off(at))
+        let at = self
+            .task
+            .stack
+            .len()
+            .checked_sub(n)
+            .ok_or_else(|| self.bug())?;
+        Ok(self.task.stack.split_off(at))
     }
 
     fn slot(&mut self, slot: Slot) -> &mut Option<Value> {
@@ -188,23 +262,23 @@ impl<'p> Vm<'p> {
     }
 
     fn yes_no_top(&self) -> Res<bool> {
-        match self.stack.last() {
+        match self.task.stack.last() {
             Some(Value::Bool(b)) => Ok(*b),
             _ => Err(self.bug()),
         }
     }
 
     fn number_at(&self, from_top: usize) -> Res<f64> {
-        let i = self.stack.len().checked_sub(from_top + 1);
-        match i.and_then(|i| self.stack.get(i)) {
+        let i = self.task.stack.len().checked_sub(from_top + 1);
+        match i.and_then(|i| self.task.stack.get(i)) {
             Some(Value::Number(n)) => Ok(*n),
             _ => Err(self.bug()),
         }
     }
 
     fn set_at(&mut self, from_top: usize, v: Value) -> Res<()> {
-        let i = self.stack.len().checked_sub(from_top + 1);
-        match i.and_then(|i| self.stack.get_mut(i)) {
+        let i = self.task.stack.len().checked_sub(from_top + 1);
+        match i.and_then(|i| self.task.stack.get_mut(i)) {
             Some(slot) => {
                 *slot = v;
                 Ok(())
@@ -236,8 +310,8 @@ impl<'p> Vm<'p> {
         frame.pc += 1;
         // Instructions come from the compiler; running off the end panics and becomes R9.
         let op = &chunk.code[pc];
-        self.line = chunk.lines[pc];
-        let line = self.line;
+        self.task.line = chunk.lines[pc];
+        let line = self.task.line;
         match op {
             Op::Constant(i) => self.push(chunk.constants[*i as usize].clone()),
             Op::Bool(b) => self.push(Value::Bool(*b)),
@@ -281,7 +355,7 @@ impl<'p> Vm<'p> {
             Op::AtMost => self.compare(ops::at_most, line)?,
             Op::Contains => self.compare(ops::contains, line)?,
             Op::NeedYesNo(check) => {
-                let top = self.stack.last().ok_or_else(|| self.bug())?;
+                let top = self.task.stack.last().ok_or_else(|| self.bug())?;
                 ops::yes_no(top, check.text(), line)?;
             }
             Op::Not => {
@@ -369,7 +443,13 @@ impl<'p> Vm<'p> {
             }
             Op::ListNext(slot, done) => {
                 let i = self.number_at(0)? as usize;
-                let snapshot = match self.stack.len().checked_sub(2).map(|at| &self.stack[at]) {
+                let snapshot = match self
+                    .task
+                    .stack
+                    .len()
+                    .checked_sub(2)
+                    .map(|at| &self.task.stack[at])
+                {
                     Some(Value::List(l)) => l.clone(),
                     _ => return Err(self.bug()),
                 };
@@ -393,7 +473,12 @@ impl<'p> Vm<'p> {
                 return self.leave(Some(v));
             }
             Op::EndWord => return self.leave(None),
-            Op::Stop | Op::End => return Ok(Flow::Pause(Step::Finished)),
+            Op::Stop => {
+                self.stopped = true;
+                return Ok(Flow::Pause(Step::Finished));
+            }
+            Op::End => return Ok(Flow::Pause(Step::Finished)),
+            Op::EndEvent => return Ok(Flow::Pause(Step::EventDone)),
             Op::Wait => {
                 let v = self.pop()?;
                 let seconds = ops::wait_seconds(&v, line)?;
@@ -406,7 +491,13 @@ impl<'p> Vm<'p> {
     /// The stack holds the next number (or `no` once the count is over) and the last number.
     fn count_next(&mut self, slot: Slot, done: u32) -> Res<()> {
         let to = self.number_at(0)?;
-        let next = match self.stack.len().checked_sub(2).map(|at| &self.stack[at]) {
+        let next = match self
+            .task
+            .stack
+            .len()
+            .checked_sub(2)
+            .map(|at| &self.task.stack[at])
+        {
             Some(Value::Number(n)) => *n,
             Some(Value::Bool(false)) => {
                 self.take(2)?;
@@ -435,7 +526,7 @@ impl<'p> Vm<'p> {
     }
 
     fn call(&mut self, word: u32, argc: u32, for_value: bool, line: usize) -> Res<()> {
-        if self.frames.len() >= MAX_FRAMES {
+        if self.task.frames.len() >= MAX_FRAMES {
             return Err(MonsoonError::new(line, RUNAWAY));
         }
         let chunk = &self.program.words[word as usize];
@@ -445,11 +536,11 @@ impl<'p> Vm<'p> {
         for (slot, arg) in locals.iter_mut().zip(args) {
             *slot = Some(arg);
         }
-        self.frames.push(Frame {
+        self.task.frames.push(Frame {
             chunk,
             pc: 0,
             locals,
-            base: self.stack.len(),
+            base: self.task.stack.len(),
             back: Some(Return {
                 word: word as usize,
                 for_value,
@@ -461,12 +552,17 @@ impl<'p> Vm<'p> {
 
     /// Leave the running word, giving back `value` if it has one.
     fn leave(&mut self, value: Option<Value>) -> Res<Flow> {
-        if self.frames.len() == 1 {
-            // Only words give back, so this is main ending, as a top-level `return` would.
-            return Ok(Flow::Pause(Step::Finished));
+        if self.task.frames.len() == 1 {
+            // Only words give back, so this is main (or an event) ending, as a top-level
+            // `return` would.
+            return Ok(Flow::Pause(if self.task.event {
+                Step::EventDone
+            } else {
+                Step::Finished
+            }));
         }
-        let frame = self.frames.pop().ok_or_else(|| self.bug())?;
-        self.stack.truncate(frame.base);
+        let frame = self.task.frames.pop().ok_or_else(|| self.bug())?;
+        self.task.stack.truncate(frame.base);
         let back = frame.back.ok_or_else(|| self.bug())?;
         if back.for_value {
             match value {
@@ -492,6 +588,8 @@ pub fn run_program(program: &Program, host: &mut dyn Host) -> RunResult {
             Step::Finished => return RunResult::Finished,
             Step::Error(e) => return RunResult::Error(e),
             Step::SliceUsed => {}
+            // Only event tasks give this, and `run_program` runs only main.
+            Step::EventDone => return RunResult::Finished,
             Step::Ask(prompt) => match host.ask(&prompt) {
                 Some(typed) => vm.answer(&typed),
                 None => return RunResult::Stopped,
@@ -523,6 +621,8 @@ mod tests {
             main,
             words: vec![],
             global_names: vec![],
+            events: vec![],
+            is_game: false,
         };
         let mut vm = Vm::new(&program);
         let mut host = ScriptedHost::new(&[]);

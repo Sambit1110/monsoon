@@ -1,5 +1,16 @@
 //! The syntax tree. Every node knows the line it came from.
 
+/// A key a game can listen for. Letters are lower-case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    Left,
+    Right,
+    Up,
+    Down,
+    Space,
+    Letter(char),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Expr {
     pub line: usize,

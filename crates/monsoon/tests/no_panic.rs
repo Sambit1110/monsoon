@@ -55,7 +55,7 @@ fn drive(src: &str) -> Result<Outcome, String> {
             match vm.run(&mut host, 1000) {
                 Step::Finished => return Ok(Outcome::Finished),
                 Step::Ask(_) => vm.answer("1"),
-                Step::Wait(_) | Step::SliceUsed => {}
+                Step::Wait(_) | Step::SliceUsed | Step::EventDone => {}
                 Step::Error(e) if e.message == OUR_BUG => {
                     return Err("the VM gave the bug message".to_string());
                 }
