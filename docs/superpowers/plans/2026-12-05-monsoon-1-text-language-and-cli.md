@@ -102,7 +102,7 @@ literal characters in the message.
 4. **Bugs inside Monsoon** — any non-Monsoon exception during a run becomes R9 with the
    current line; raw JS never reaches the student. Test in Task 8.
 5. **Non-English text** — Hindi and emoji inside text and notes tokenize, display and
-   compare correctly (`show "नमस्ते 🌧️"`). Test in Task 2 and an example in Task 10.
+   compare correctly (`show "café 🌧️"`). Test in Task 2 and an example in Task 10.
 
 ---
 
@@ -197,7 +197,7 @@ Tokenizer rules: split on `\r\n` or `\n`; blank and note-only lines (`#…`) pro
   - `'show “hi”'` gives a text token `hi`.
   - Notes: `'show 1 # a note\n# only a note\n'` → tokens for `show 1` only.
   - **Review Focus 1:** `tokenize('if yes\r\n    show 1\r\n')` deep-equals `tokenize('if yes\n    show 1\n')`.
-  - **Review Focus 5:** `tokenize('show "नमस्ते 🌧️" # टिप्पणी')` → one text token `नमस्ते 🌧️`, no error.
+  - **Review Focus 5:** `tokenize('show "café 🌧️" # a comment')` → one text token `café 🌧️`, no error.
 - [ ] **Step 2: Run** `npx vitest run packages/compiler/test/tokenizer.test.ts packages/runtime/test/errors.test.ts` → FAIL (modules missing).
 - [ ] **Step 3: Implement** `errors.ts`, `tokens.ts`, `tokenizer.ts` per the rules above. Export from both packages' `index.ts`.
 - [ ] **Step 4: Run** the same command → PASS.
@@ -315,7 +315,7 @@ Rules: `to` words are known everywhere (hoisted). A name is known at a use if it
   - `stop(): never` — throws `STOP`
 
 - [ ] **Step 1: Write failing tests:**
-  - `formatValue(0.1 + 0.2)` → `'0.3'`; `formatValue(7)` → `'7'`; `formatValue(true)` → `'yes'`; `formatValue(new MonsoonList(['a', 2]))` → `'a, 2'`; `formatValue('नमस्ते')` unchanged.
+  - `formatValue(0.1 + 0.2)` → `'0.3'`; `formatValue(7)` → `'7'`; `formatValue(true)` → `'yes'`; `formatValue(new MonsoonList(['a', 2]))` → `'a, 2'`; `formatValue('café')` unchanged.
   - `toAnswer(' 42 ')` → `42`; `toAnswer('-3.5')` → `-3.5`; `toAnswer('Asha')` → `'Asha'`; `toAnswer('4 cats')` → `'4 cats'`.
   - `rt.add('Score: ', 5, 1)` → `'Score: 5'`; `rt.add(2, 3, 1)` → `5`.
   - `rt.div(1, 0, 3)` throws R1 on line 3; `rt.sub('a', 1, 2)` throws `` `-` only works with numbers. ``.
