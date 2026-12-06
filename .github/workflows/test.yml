@@ -17,3 +17,33 @@ jobs:
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - name: Test
         run: cargo test --locked --workspace
+      - name: No audio libraries in the dependency tree
+        shell: bash
+        run: |
+          if cargo tree -p monsoon -e normal | grep -E 'quad-snd|alsa'; then
+            echo "quad-snd or alsa found in the dependency tree"
+            exit 1
+          fi
+      - name: Build release binary
+        run: cargo build --release --locked -p monsoon
+      - name: Release binary is at most 15 MB
+        shell: bash
+        run: |
+          f=target/release/monsoon
+          if [ "$RUNNER_OS" = "Windows" ]; then f=target/release/monsoon.exe; fi
+          size=$(wc -c < "$f" | tr -d ' ')
+          echo "$f is $size bytes"
+          if [ "$size" -gt 15728640 ]; then
+            echo "Release binary is larger than 15 MB"
+            exit 1
+          fi
+      - name: Linux binary needs only the basic system libraries
+        if: runner.os == 'Linux'
+        run: |
+          ldd target/release/monsoon
+          bad=$(ldd target/release/monsoon | awk '{print $1}' | grep -v -E '^(linux-vdso|libc|libm|libgcc_s|libpthread|libdl|/lib.*/ld-linux|ld-linux)' || true)
+          if [ -n "$bad" ]; then
+            echo "Unexpected shared libraries:"
+            echo "$bad"
+            exit 1
+          fi
