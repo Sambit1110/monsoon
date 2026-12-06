@@ -267,6 +267,8 @@ dependencies = [
 name = "monsoon"
 version = "0.1.0"
 dependencies = [
+ "audrey",
+ "image",
  "macroquad",
  "monsoon-sound",
  "unicode-segmentation",
