@@ -11,7 +11,7 @@ use crate::errors::{
     LEGEND_NEEDS_PICTURE, LEGEND_NO_MAP, LEGEND_TWICE, MUSIC_NONE, MonsoonError, PICTURE_TYPE, PICTURE_QUOTED, PICTURE_NEEDS_QUOTES, SOUND_QUOTED,
     PICTURE_UNKNOWN, PICTURE_UNKNOWN_HINT, SOUND_TYPE, SOUND_UNKNOWN, SOUND_UNKNOWN_HINT,
 };
-use crate::suggest::closest_word;
+use crate::suggest::{closest_word, edit_distance};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WordInfo {
@@ -421,7 +421,9 @@ impl Checker {
                     note(e);
                 }
             } else if !BUILTIN_PICTURES.contains(&l.name.as_str()) {
-                let message = match closest_word(&l.name, BUILTIN_PICTURES) {
+                let close = closest_word(&l.name, BUILTIN_PICTURES)
+                    .filter(|s| edit_distance(&l.name, s) == 1);
+                let message = match close {
                     Some(s) => PICTURE_UNKNOWN_HINT
                         .replace("{suggestion}", s)
                         .replace("{word}", &l.name),
@@ -449,6 +451,14 @@ impl Checker {
             }
         }
         first.map_or(Ok(()), Err)
+    }
+
+    /// A name from the legend is a group, so nothing else can be stored in it.
+    fn not_group(&self, name: &str, line: usize) -> Result<(), MonsoonError> {
+        if self.legend_names.iter().any(|n| n == name) {
+            return Err(MonsoonError::new(line, GROUP_SET.replace("{name}", name)));
+        }
+        Ok(())
     }
 
     fn word(&self, name: &str) -> Option<&WordInfo> {
@@ -536,9 +546,7 @@ impl Checker {
         let line = s.line;
         match &mut s.kind {
             StmtKind::Assign { name, value } => {
-                if self.legend_names.contains(name) {
-                    return Err(MonsoonError::new(line, GROUP_SET.replace("{name}", name)));
-                }
+                self.not_group(name, line)?;
                 self.expr(value, scope)?;
                 if self.word(name).is_some() {
                     return Err(MonsoonError::new(
@@ -579,12 +587,14 @@ impl Checker {
                 to,
                 body,
             } => {
+                self.not_group(name, line)?;
                 self.expr(from, scope)?;
                 self.expr(to, scope)?;
                 push_unique(&mut scope.known, name);
                 self.statements(body, scope)?;
             }
             StmtKind::ForList { name, list, body } => {
+                self.not_group(name, line)?;
                 self.expr(list, scope)?;
                 push_unique(&mut scope.known, name);
                 self.statements(body, scope)?;
@@ -594,6 +604,9 @@ impl Checker {
                 self.expr(list, scope)?;
             }
             StmtKind::Define { params, body, .. } => {
+                for p in params.iter() {
+                    self.not_group(p, line)?;
+                }
                 let locals = assigned_names(body);
                 let mut known = self.globals.clone();
                 let mut assigned = self.globals.clone();

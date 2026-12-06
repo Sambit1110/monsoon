@@ -331,9 +331,8 @@ fn build_world(checked: &CheckedProgram, failed: &mut bool) -> Option<World> {
     let mut tiles = Vec::new();
     let mut width = 0;
     for (r, (_, row)) in map.rows.iter().enumerate() {
-        let mut columns = 0;
+        let columns = row.trim_end_matches(' ').chars().count();
         for (c, ch) in row.chars().enumerate() {
-            columns = c + 1;
             if ch == ' ' || ch == '.' {
                 continue;
             }

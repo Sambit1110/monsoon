@@ -200,10 +200,10 @@ fn legend_needs_a_picture() {
         err(src),
         (1, "`player` isn't a built-in picture, so say which picture to use, like `@ is player, picture knight`.".into())
     );
-    // `hero` is two edits from `heart`, so the did-you-mean form wins.
+    // `hero` is two edits from `heart`, which is too far to suggest.
     assert_eq!(
         err("@ is hero\nworld\n    @\n"),
-        (1, "Monsoon has no built-in picture called `hero`. Did you mean `heart`?".into())
+        (1, "`hero` isn't a built-in picture, so say which picture to use, like `@ is hero, picture knight`.".into())
     );
 }
 
@@ -309,4 +309,31 @@ fn legend_letters_keep_their_case() {
     let w = compile(src).unwrap().world.unwrap();
     assert_eq!(w.groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["tree", "bush"]);
     assert_eq!(w.tiles.iter().map(|t| t.group).collect::<Vec<_>>(), [0, 1]);
+}
+
+#[test]
+fn trailing_spaces_do_not_widen_the_map() {
+    let src = "T is tree\nworld\n    TTT\n    TT  \n";
+    let w = compile(src).unwrap().world.unwrap();
+    assert_eq!((w.width, w.height), (3, 2));
+}
+
+const GROUP_SET_TEXT: &str = "`coin` is a group from the map's legend, so it can't be set to something else. Use another name.";
+
+#[test]
+fn group_set_for_each_in_loop_name() {
+    let src = "c is coin\nworld\n    c\nfor each coin in list 1, 2\n    print coin\n";
+    assert_eq!(err(src), (4, GROUP_SET_TEXT.into()));
+}
+
+#[test]
+fn group_set_for_from_to_loop_name() {
+    let src = "c is coin\nworld\n    c\nfor each coin from 1 to 3\n    print coin\n";
+    assert_eq!(err(src), (4, GROUP_SET_TEXT.into()));
+}
+
+#[test]
+fn group_set_to_block_input() {
+    let src = "c is coin\nworld\n    c\nto spend with coin\n    print coin\n";
+    assert_eq!(err(src), (4, GROUP_SET_TEXT.into()));
 }
