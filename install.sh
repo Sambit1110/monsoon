@@ -23,7 +23,7 @@ esac
 if [ -n "${MONSOON_VERSION:-}" ]; then
   version="$MONSOON_VERSION"
 else
-  final_url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest") || fail "Couldn't find a Monsoon release to download."
+  final_url=$(curl -fsL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest") || fail "Couldn't find a Monsoon release to download."
   version="${final_url##*/}"
   case "$version" in
     "" | latest | releases) fail "Couldn't find a Monsoon release to download." ;;
@@ -34,14 +34,14 @@ tmp=$(mktemp -d) || fail "Couldn't download Monsoon. Check your internet connect
 trap 'rm -rf "$tmp"' EXIT
 
 url="https://github.com/$REPO/releases/download/$version/monsoon-$version-$target.tar.gz"
-curl -fsSL -o "$tmp/monsoon.tar.gz" "$url" || fail "Couldn't download Monsoon. Check your internet connection and try again."
-tar -xzf "$tmp/monsoon.tar.gz" -C "$tmp" || fail "Couldn't download Monsoon. Check your internet connection and try again."
+curl -fsL -o "$tmp/monsoon.tar.gz" "$url" || fail "Couldn't download Monsoon. Check your internet connection and try again."
+tar -xzf "$tmp/monsoon.tar.gz" -C "$tmp" 2>/dev/null || fail "Couldn't download Monsoon. Check your internet connection and try again."
 [ -f "$tmp/monsoon" ] || fail "Couldn't download Monsoon. Check your internet connection and try again."
 
 bin_dir="$HOME/.monsoon/bin"
-mkdir -p "$bin_dir" || fail "Couldn't download Monsoon. Check your internet connection and try again."
-mv -f "$tmp/monsoon" "$bin_dir/monsoon" || fail "Couldn't download Monsoon. Check your internet connection and try again."
-chmod +x "$bin_dir/monsoon" || fail "Couldn't download Monsoon. Check your internet connection and try again."
+mkdir -p "$bin_dir" 2>/dev/null || fail "Couldn't download Monsoon. Check your internet connection and try again."
+mv -f "$tmp/monsoon" "$bin_dir/monsoon" 2>/dev/null || fail "Couldn't download Monsoon. Check your internet connection and try again."
+chmod +x "$bin_dir/monsoon" 2>/dev/null || fail "Couldn't download Monsoon. Check your internet connection and try again."
 
 path_line='export PATH="$HOME/.monsoon/bin:$PATH"'
 hint="If monsoon isn't found, add $HOME/.monsoon/bin to your PATH."
@@ -61,7 +61,17 @@ case "${SHELL:-}" in
     ;;
   */bash)
     add_path "$HOME/.bashrc"
-    if [ "$os" = "Darwin" ] || [ -f "$HOME/.bash_profile" ]; then
+    # Bash login shells read only the first of these that exists, so add to that one.
+    login_rc=""
+    for f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+      if [ -f "$f" ]; then
+        login_rc="$f"
+        break
+      fi
+    done
+    if [ -n "$login_rc" ]; then
+      add_path "$login_rc"
+    elif [ "$os" = "Darwin" ]; then
       add_path "$HOME/.bash_profile"
     fi
     ;;

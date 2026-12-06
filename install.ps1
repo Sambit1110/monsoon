@@ -8,11 +8,15 @@ function Install-Monsoon {
 
   if (-not $Version) {
     try {
-      $Version = (Invoke-RestMethod -UseBasicParsing 'https://api.github.com/repos/Sambit1110/monsoon/releases/latest').tag_name
+      # Follow the redirect of /releases/latest (no rate-limited API) and take the last path part.
+      $response = Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/Sambit1110/monsoon/releases/latest'
+      $finalUrl = $response.BaseResponse.ResponseUri
+      if (-not $finalUrl) { $finalUrl = $response.BaseResponse.RequestMessage.RequestUri }
+      $Version = ([string]$finalUrl).TrimEnd('/').Split('/')[-1]
     } catch {
       $Version = $null
     }
-    if (-not $Version) {
+    if (-not $Version -or $Version -eq 'latest' -or $Version -eq 'releases') {
       Write-Host "Couldn't find a Monsoon release to download." -ForegroundColor Red
       return
     }
