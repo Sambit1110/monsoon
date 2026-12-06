@@ -200,3 +200,79 @@ fn ground_line_changes_the_ground() {
     let (_, out) = frame("ground dirt\n");
     assert_eq!(out.draw[1], DrawItem::Ground { picture: dirt, x: 0.0, y: 0.0, columns: 20, rows: 15 });
 }
+
+/// Five small moves, then a long move at a wall; the thing must stop outside the wall.
+#[test]
+fn many_small_moves_then_a_long_move_never_end_inside_a_wall() {
+    // (dx, dy) toward the wall, and where the wall is relative to the start line.
+    for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+        for (i, small) in (0..6_000).map(|i| (i % 2_000, [0.1371, 0.0713, 0.31][i / 2_000])) {
+            let start = 3.0 + i as f64 * 0.00137;
+            let (wx, wy) = (10.0 + dx * 6.0, 8.0 + dy * 5.0);
+            let mut e = walled(&[(wx, wy)]);
+            let wall = e.members(GroupId(0))[0];
+            let hero = if dx != 0.0 { square(&mut e, start + 4.0, wy, 1.0) } else { square(&mut e, wx, start + 3.0, 1.0) };
+            for _ in 0..5 {
+                e.move_by(hero, dx * small, dy * small);
+            }
+            e.move_by(hero, dx * 20.0, dy * 20.0);
+            assert!(!e.touching(hero, wall), "overlap: start {start}, dir {dx},{dy}");
+            let (x, y) = (e.thing(hero).x, e.thing(hero).y);
+            e.move_by(hero, dx, dy);
+            assert_eq!((e.thing(hero).x, e.thing(hero).y), (x, y), "start {start}, dir {dx},{dy}");
+        }
+    }
+}
+
+#[test]
+fn flush_thing_moves_away_and_slides_freely() {
+    for i in 0..200 {
+        let off = i as f64 * 0.0137;
+        let mut e = walled(&[(10.0, 5.0)]);
+        let hero = square(&mut e, 5.0 + off, 5.0, 1.0);
+        e.move_by(hero, 20.0, 0.0);
+        let x = e.thing(hero).x;
+        // Away by the full amount, then back to the wall.
+        e.move_by(hero, -2.0, 0.0);
+        assert_eq!(e.thing(hero).x, x - 2.0);
+        e.move_by(hero, 20.0, 0.0);
+        // Sliding along the wall by the full amount.
+        e.move_by(hero, 0.0, 1.75);
+        assert_eq!(e.thing(hero).y, 6.75, "off {off}");
+        e.move_by(hero, 0.0, -3.5);
+        assert_eq!(e.thing(hero).y, 3.25, "off {off}");
+    }
+}
+
+#[test]
+fn a_thing_walks_along_a_row_of_solid_floor_tiles() {
+    let floor: Vec<(f64, f64)> = (1..=20).map(|x| (x as f64, 8.0)).collect();
+    for i in 0..200 {
+        let mut e = walled(&floor);
+        let hero = square(&mut e, 2.0 + i as f64 * 0.0137, 5.0, 1.0);
+        // Fall onto the floor (flush), then walk right and left along it.
+        e.move_by(hero, 0.0, 10.0);
+        assert_eq!(e.thing(hero).y, 7.0);
+        let x = e.thing(hero).x;
+        for _ in 0..5 {
+            e.move_by(hero, 0.1371, 0.0);
+        }
+        e.move_by(hero, 30.0, 0.0);
+        assert_eq!(e.thing(hero).x, 20.0, "start {x}");
+        e.move_by(hero, -3.0, 0.0);
+        assert_eq!(e.thing(hero).x, 17.0);
+    }
+}
+
+#[test]
+fn a_one_ulp_overlap_blocks_instead_of_being_ignored() {
+    use monsoon::moving::{Axis, Box2, sweep_axis};
+    let wall = Box2 { x: 4.0, y: 2.0, hw: 0.5, hh: 0.5 };
+    // The mover's right edge is 1.8e-15 inside the wall's left edge.
+    let mover = Box2 { x: 3.0 + 1.8e-15, y: 2.0, hw: 0.5, hh: 0.5 };
+    assert_eq!(sweep_axis(mover, 1.0, Axis::X, &[wall], (20.0, 15.0)), 0.0);
+    // Walking along a floor tile that the mover overlaps by 1.8e-15 across is not blocked.
+    let floor_tile = Box2 { x: 4.0, y: 3.0, hw: 0.5, hh: 0.5 };
+    let walker = Box2 { x: 2.0, y: 2.0 + 1.8e-15, hw: 0.5, hh: 0.5 };
+    assert_eq!(sweep_axis(walker, 3.0, Axis::X, &[floor_tile], (20.0, 15.0)), 3.0);
+}

@@ -44,30 +44,60 @@ pub fn edge_delta(mover: Box2, delta: f64, axis: Axis, world: (f64, f64)) -> f64
     }
 }
 
+/// Boxes closer than this count as just meeting, so a last-bit rounding error never decides
+/// whether a thing is blocked or walks through.
+const EPS: f64 = 1e-9;
+
 /// The distance a box may move along one axis: `delta` cut short by the world's edges and by
 /// the first solid box in its path, so it stops flush against it. Solid boxes that the mover
 /// already overlaps are ignored, so a box can walk out of one. Meeting edge to edge is not
-/// overlapping.
+/// overlapping. See `sweep_stop` for where the box ends up.
 pub fn sweep_axis(mover: Box2, delta: f64, axis: Axis, solids: &[Box2], world: (f64, f64)) -> f64 {
+    sweep_stop(mover, delta, axis, solids, world).0
+}
+
+/// Like `sweep_axis`, but also gives the centre the box should end at when a solid stopped it:
+/// flush against the solid and never overlapping it, whatever the rounding.
+pub fn sweep_stop(mover: Box2, delta: f64, axis: Axis, solids: &[Box2], world: (f64, f64)) -> (f64, Option<f64>) {
     let mut allowed = edge_delta(mover, delta, axis, world);
     if allowed == 0.0 {
-        return 0.0;
+        return (0.0, None);
     }
     let other = if axis == Axis::X { Axis::Y } else { Axis::X };
     let (m_lo, m_hi) = mover.span(axis);
     let (mo_lo, mo_hi) = mover.span(other);
+    let half = if axis == Axis::X { mover.hw } else { mover.hh };
+    let centre = if axis == Axis::X { mover.x } else { mover.y };
+    let mut stop = None;
     for s in solids {
         let (s_lo, s_hi) = s.span(axis);
         let (so_lo, so_hi) = s.span(other);
         // Beside the path, not in it.
-        if so_hi <= mo_lo || so_lo >= mo_hi {
+        if so_hi <= mo_lo + EPS || so_lo >= mo_hi - EPS {
             continue;
         }
-        if allowed > 0.0 && s_lo >= m_hi {
-            allowed = allowed.min(s_lo - m_hi);
-        } else if allowed < 0.0 && s_hi <= m_lo {
-            allowed = allowed.max(s_hi - m_lo);
+        if allowed > 0.0 && s_lo >= m_hi - EPS {
+            let gap = (s_lo - m_hi).max(0.0);
+            if gap <= allowed {
+                allowed = gap;
+                // The largest centre whose far edge is not past the solid's near edge.
+                let mut c = s_lo - half;
+                while c + half > s_lo {
+                    c = c.next_down();
+                }
+                stop = Some(c.max(centre));
+            }
+        } else if allowed < 0.0 && s_hi <= m_lo + EPS {
+            let gap = (s_hi - m_lo).min(0.0);
+            if gap >= allowed {
+                allowed = gap;
+                let mut c = s_hi + half;
+                while c - half < s_hi {
+                    c = c.next_up();
+                }
+                stop = Some(c.min(centre));
+            }
         }
     }
-    allowed
+    (allowed, stop)
 }

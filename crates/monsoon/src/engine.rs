@@ -5,7 +5,7 @@
 //! view pixels, with `x, y` the centre of each item.
 
 use crate::assets::{AssetNames, PictureId, SoundId};
-use crate::moving::{Axis, Box2, edge_delta, keep_inside, sweep_axis};
+use crate::moving::{Axis, Box2, edge_delta, keep_inside, sweep_stop};
 use std::collections::HashMap;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -441,11 +441,13 @@ impl Engine {
                 Axis::Y => ((b.x - b.hw, b.y - b.hh + reach.min(0.0)), (b.x + b.hw, b.y + b.hh + reach.max(0.0))),
             };
             let solids = if self.thing(id).removed { Vec::new() } else { self.solids_in(lo, hi, id) };
-            let allowed = sweep_axis(b, delta, axis, &solids, world);
+            let (allowed, stop) = sweep_stop(b, delta, axis, &solids, world);
             let t = self.thing(id);
-            let (x, y) = match axis {
-                Axis::X => (t.x + allowed, t.y),
-                Axis::Y => (t.x, t.y + allowed),
+            let (x, y) = match (axis, stop) {
+                (Axis::X, Some(c)) => (c, t.y),
+                (Axis::Y, Some(c)) => (t.x, c),
+                (Axis::X, None) => (t.x + allowed, t.y),
+                (Axis::Y, None) => (t.x, t.y + allowed),
             };
             self.set_position(id, x, y);
         }
