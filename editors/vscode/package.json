@@ -4,6 +4,7 @@
   "description": "Colours and a Run button for Monsoon (.mon) programs.",
   "version": "0.1.0",
   "publisher": "monsoon-lang",
+  "icon": "images/icon.png",
   "license": "MIT",
   "repository": {
     "type": "git",

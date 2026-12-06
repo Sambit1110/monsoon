@@ -4,3 +4,4 @@ tsconfig.json
 *.vsix
 .gitignore
 package-lock.json
+images/icon.svg

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- Monsoon logo: two raindrops, one turned around the other. Source of icon.png (the Marketplace needs a PNG). -->
+  <g><path d="M126.6,138 C120,124 112,112 114,98 A50,50 0 0 1 202.3,65.9 C196,44 184,28 162,26 C116,22 80,56 78,98 C77,108 74,116 72,123.4 A40,40 0 1 0 126.6,138 Z" fill="#1d4ed8"/><circle cx="80" cy="166" r="9" fill="#fff"/></g>
+  <g transform="rotate(180 128 128)"><path d="M126.6,138 C120,124 112,112 114,98 A50,50 0 0 1 202.3,65.9 C196,44 184,28 162,26 C116,22 80,56 78,98 C77,108 74,116 72,123.4 A40,40 0 1 0 126.6,138 Z" fill="#f59e0b"/><circle cx="80" cy="166" r="9" fill="#fff"/></g>
+</svg>
