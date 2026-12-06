@@ -1,0 +1,20 @@
+# A ball that bounces off the edges of the screen.
+# dx is how far it moves sideways each frame, dy is how far it moves down.
+background black
+ball = circle orange
+dx = 0.12
+dy = 0.08
+
+forever
+    move ball right dx
+    move ball down dy
+    # Turn around when the ball reaches a side.
+    if x of ball is less than 1
+        dx = 0.12
+    if x of ball is more than 20
+        dx = -0.12
+    # Turn around when the ball reaches the top or the bottom.
+    if y of ball is less than 1
+        dy = 0.08
+    if y of ball is more than 15
+        dy = -0.08

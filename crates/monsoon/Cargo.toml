@@ -6,6 +6,7 @@ license = "MIT"
 
 [dependencies]
 unicode-segmentation = "1.12"
+macroquad = { version = "0.4", default-features = false }
 
 [[bin]]
 name = "monsoon"

@@ -1,5 +1,18 @@
 //! The syntax tree. Every node knows the line it came from.
 
+use crate::engine::ShapeKind;
+
+/// A key a game can listen for. Letters are lower-case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    Left,
+    Right,
+    Up,
+    Down,
+    Space,
+    Letter(char),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Expr {
     pub line: usize,
@@ -46,6 +59,54 @@ pub enum ExprKind {
         name: String,
         args: Vec<Expr>,
     },
+    /// `circle`, `square` or `text`, with the options the student gave.
+    Shape {
+        shape: ShapeKind,
+        colour: Option<String>,
+        size: Option<Box<Expr>>,
+        at: Option<(Box<Expr>, Box<Expr>)>,
+        text: Option<Box<Expr>>,
+    },
+    /// `x of ball`, `colour of ball`, ...
+    Prop {
+        prop: Prop,
+        thing: Box<Expr>,
+    },
+}
+
+/// A property of a shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Prop {
+    X,
+    Y,
+    Size,
+    Colour,
+    Text,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dir {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// What starts an event block.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EventTrigger {
+    Key(Key),
+    Touches { thing: String, other: EventOther },
+    Clicked(String),
+    Every(f64),
+    Forever,
+}
+
+/// What a shape can touch in `when a touches ...`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EventOther {
+    Thing(String),
+    Edge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +198,27 @@ pub enum StmtKind {
     GiveBack(Expr),
     Stop,
     Wait(Expr),
+    Move {
+        thing: Expr,
+        dir: Dir,
+        amount: Expr,
+    },
+    MoveTo {
+        thing: Expr,
+        x: Expr,
+        y: Expr,
+    },
+    SetProp {
+        prop: Prop,
+        thing: Expr,
+        value: Expr,
+    },
+    Background(Expr),
+    RemoveThing(Expr),
+    Event {
+        trigger: EventTrigger,
+        body: Vec<Stmt>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

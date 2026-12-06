@@ -1,7 +1,7 @@
 //! The `monsoon` command, without any real I/O: files, the terminal and the
 //! program's own input and output all go through `CliIo`.
 
-use crate::bytecode::listing;
+use crate::bytecode::{Program, listing};
 use crate::compile::{check_source, compile};
 use crate::errors::format_error;
 use crate::host::Host;
@@ -24,6 +24,8 @@ pub trait CliIo {
     fn read_file(&mut self, path: &str) -> FileRead;
     /// Where the running program's `print` and `ask` go.
     fn host(&mut self) -> &mut dyn Host;
+    /// Plays a game program in a window. Returns the exit code.
+    fn play(&mut self, program: &Program, file: &str) -> i32;
 }
 
 /// The `monsoon` command. Returns the exit code.
@@ -86,6 +88,10 @@ pub fn main_with(args: &[String], io: &mut dyn CliIo) -> i32 {
         let text = listing(&program);
         io.out(text.strip_suffix('\n').unwrap_or(&text));
         return 0;
+    }
+
+    if program.is_game {
+        return io.play(&program, file);
     }
 
     match run_program(&program, io.host()) {

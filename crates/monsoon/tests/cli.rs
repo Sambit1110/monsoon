@@ -1,4 +1,5 @@
 use monsoon::cli::{CliIo, FileRead, USAGE, main_with};
+use monsoon::bytecode::Program;
 use monsoon::host::{Host, ScriptedHost};
 
 struct FakeIo {
@@ -7,6 +8,7 @@ struct FakeIo {
     out: Vec<String>,
     err: Vec<String>,
     host: ScriptedHost,
+    played: Vec<String>,
 }
 
 impl FakeIo {
@@ -20,6 +22,7 @@ impl FakeIo {
             out: Vec::new(),
             err: Vec::new(),
             host: ScriptedHost::new(answers),
+            played: Vec::new(),
         }
     }
     fn with_unreadable(path: &str) -> FakeIo {
@@ -47,6 +50,10 @@ impl CliIo for FakeIo {
     }
     fn host(&mut self) -> &mut dyn Host {
         &mut self.host
+    }
+    fn play(&mut self, _program: &Program, file: &str) -> i32 {
+        self.played.push(file.to_string());
+        0
     }
 }
 
@@ -180,4 +187,32 @@ fn input_ending_exits_zero_quietly() {
     let mut io = FakeIo::new(&[("ask.mon", "x = ask \"Name?\"\nprint x")], &[]);
     assert_eq!(main_with(&args(&["run", "ask.mon"]), &mut io), 0);
     assert!(io.err.is_empty());
+}
+
+#[test]
+fn a_game_program_is_played_not_run_in_the_terminal() {
+    let mut io = FakeIo::new(&[("game.mon", "ball = circle")], &[]);
+    assert_eq!(main_with(&args(&["run", "game.mon"]), &mut io), 0);
+    assert_eq!(io.played, vec!["game.mon"]);
+    assert!(io.out.is_empty() && io.err.is_empty());
+}
+
+#[test]
+fn a_text_program_never_reaches_play() {
+    let mut io = FakeIo::new(&[("hello.mon", "print \"Hi\"")], &[]);
+    assert_eq!(main_with(&args(&["run", "hello.mon"]), &mut io), 0);
+    assert_eq!(io.host.transcript, vec!["Hi"]);
+    assert!(io.played.is_empty());
+}
+
+#[test]
+fn check_and_bytecode_do_not_open_a_window() {
+    let mut io = FakeIo::new(&[("game.mon", "ball = circle")], &[]);
+    assert_eq!(main_with(&args(&["check", "game.mon"]), &mut io), 0);
+    assert_eq!(io.out, vec!["No problems found in game.mon."]);
+    assert!(io.played.is_empty());
+    let mut io = FakeIo::new(&[("game.mon", "ball = circle")], &[]);
+    assert_eq!(main_with(&args(&["bytecode", "game.mon"]), &mut io), 0);
+    assert!(!io.out.is_empty());
+    assert!(io.played.is_empty());
 }

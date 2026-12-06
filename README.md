@@ -57,3 +57,37 @@ To see the instructions Monsoon turns your `hello.mon` into:
 ```bash
 monsoon bytecode hello.mon
 ```
+
+### Make a game
+
+Monsoon is also for making games. Games arrive in Monsoon 0.2.0, which isn't released yet. Monsoon 0.1.0 can't run them, so this section is for when 0.2.0 comes out.
+
+Save this as `move-a-ball.mon`:
+
+```
+# Move a ball with the arrow keys. Each press moves it one tile.
+background black
+ball = circle red
+
+when left key
+    move ball left 1
+
+when right key
+    move ball right 1
+
+when up key
+    move ball up 1
+
+when down key
+    move ball down 1
+```
+
+Then run it:
+
+```bash
+monsoon run move-a-ball.mon
+```
+
+A window opens with a red ball in it. Press the arrow keys to move the ball. Press Esc to close the window.
+
+More games are in the [`examples/games/`](https://github.com/Sambit1110/monsoon/tree/main/examples/games) folder on GitHub.

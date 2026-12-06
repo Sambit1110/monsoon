@@ -697,3 +697,154 @@ fn counting_where_adding_one_changes_nothing_keeps_going_like_typescript() {
     let src = "c = 0\nfor each n from 10000000000000000 to 10000000000000000\n    print n\n    c = c + 1\n    if c is 3\n        stop";
     assert_eq!(output(src, &[]), shown(&["10000000000000000"; 3]));
 }
+
+// ---- tasks for event blocks ----
+
+mod tasks {
+    use monsoon::bytecode::{Chunk, EventChunk, Op, Program, Slot, Trigger};
+    use monsoon::errors::RUNAWAY;
+    use monsoon::host::ScriptedHost;
+    use monsoon::value::Value;
+    use monsoon::vm::{Step, Vm};
+
+    fn chunk(name: &str, code: Vec<Op>, constants: Vec<Value>) -> Chunk {
+        let lines = vec![1; code.len()];
+        Chunk {
+            name: name.into(),
+            params: vec![],
+            code,
+            lines,
+            constants,
+            local_names: vec![],
+        }
+    }
+
+    fn program(main: Chunk, words: Vec<Chunk>, events: Vec<Chunk>, globals: usize) -> Program {
+        Program {
+            main,
+            words,
+            global_names: (0..globals).map(|i| format!("g{i}")).collect(),
+            events: events
+                .into_iter()
+                .map(|chunk| EventChunk {
+                    trigger: Trigger::Forever,
+                    chunk,
+                })
+                .collect(),
+            is_game: true,
+        }
+    }
+
+    /// main sets global 0 to 0.
+    fn main_sets_zero() -> Chunk {
+        chunk(
+            "main",
+            vec![Op::Constant(0), Op::Set(Slot::Global(0)), Op::End],
+            vec![Value::Number(0.0)],
+        )
+    }
+
+    #[test]
+    fn event_tasks_share_globals_and_pause_on_their_own() {
+        // Adds 1 to global 0, waits 1 second, ends.
+        let event = chunk(
+            "event",
+            vec![
+                Op::Get(Slot::Global(0)),
+                Op::Constant(0),
+                Op::Plus,
+                Op::Set(Slot::Global(0)),
+                Op::Constant(0),
+                Op::Wait,
+                Op::EndEvent,
+            ],
+            vec![Value::Number(1.0)],
+        );
+        let p = program(main_sets_zero(), vec![], vec![event], 1);
+        let mut vm = Vm::new(&p);
+        let mut host = ScriptedHost::new(&[]);
+        assert_eq!(vm.run(&mut host, 100), Step::Finished);
+        let (t1, t2) = (vm.start_event(0), vm.start_event(0));
+        assert_ne!(t1, t2);
+        assert_eq!(vm.run_task(t1, &mut host, 100), Step::Wait(1.0));
+        assert_eq!(vm.run_task(t2, &mut host, 100), Step::Wait(1.0));
+        assert!(matches!(vm.global(0), Some(Value::Number(n)) if *n == 2.0));
+        assert_eq!(vm.run_task(t1, &mut host, 100), Step::EventDone);
+        assert_eq!(vm.run_task(t1, &mut host, 100), Step::EventDone);
+        assert_eq!(vm.run_task(t2, &mut host, 100), Step::EventDone);
+        assert_eq!(vm.run_task(99, &mut host, 100), Step::EventDone);
+        assert!(!vm.stopped());
+    }
+
+    #[test]
+    fn finished_event_tasks_are_not_kept() {
+        let event = chunk("event", vec![Op::EndEvent], vec![]);
+        let p = program(main_sets_zero(), vec![], vec![event], 1);
+        let mut vm = Vm::new(&p);
+        let mut host = ScriptedHost::new(&[]);
+        let mut last = 0;
+        for _ in 0..10_000 {
+            last = vm.start_event(0);
+            assert_eq!(vm.run_task(last, &mut host, 100), Step::EventDone);
+        }
+        assert_eq!(vm.live_tasks(), 1); // only main
+        assert_eq!(vm.run_task(last, &mut host, 100), Step::EventDone);
+        assert_eq!(vm.start_event(0), last + 1);
+    }
+
+    #[test]
+    fn stop_in_an_event_finishes_every_task() {
+        let event = chunk("event", vec![Op::Stop, Op::EndEvent], vec![]);
+        let forever = chunk("other", vec![Op::Jump(0), Op::EndEvent], vec![]);
+        let p = program(main_sets_zero(), vec![], vec![event, forever], 1);
+        let mut vm = Vm::new(&p);
+        let mut host = ScriptedHost::new(&[]);
+        let (t, other) = (vm.start_event(0), vm.start_event(1));
+        assert_eq!(vm.run_task(other, &mut host, 5), Step::SliceUsed);
+        assert_eq!(vm.run_task(t, &mut host, 100), Step::Finished);
+        assert!(vm.stopped());
+        assert_eq!(vm.run_task(other, &mut host, 100), Step::Finished);
+        assert_eq!(vm.run(&mut host, 100), Step::Finished);
+    }
+
+    #[test]
+    fn an_error_in_an_event_is_the_error_for_every_task() {
+        let event = chunk(
+            "event",
+            vec![Op::Get(Slot::Global(1)), Op::EndEvent],
+            vec![],
+        );
+        let p = program(main_sets_zero(), vec![], vec![event], 2);
+        let mut vm = Vm::new(&p);
+        let mut host = ScriptedHost::new(&[]);
+        let (a, b) = (vm.start_event(0), vm.start_event(0));
+        let Step::Error(e) = vm.run_task(a, &mut host, 100) else {
+            panic!("expected an error");
+        };
+        assert!(
+            e.message.contains("`g1` doesn't have a value yet"),
+            "{}",
+            e.message
+        );
+        assert_eq!(vm.run_task(b, &mut host, 100), Step::Error(e.clone()));
+        assert_eq!(vm.run(&mut host, 100), Step::Error(e));
+    }
+
+    #[test]
+    fn runaway_recursion_is_counted_per_task() {
+        // The word calls itself forever.
+        let word = chunk("loop", vec![Op::Call(0, 0), Op::EndWord], vec![]);
+        let event = chunk("event", vec![Op::Call(0, 0), Op::EndEvent], vec![]);
+        let p = program(main_sets_zero(), vec![word], vec![event], 1);
+        let mut vm = Vm::new(&p);
+        let mut host = ScriptedHost::new(&[]);
+        let t = vm.start_event(0);
+        let step = loop {
+            match vm.run_task(t, &mut host, 1000) {
+                Step::SliceUsed => {}
+                other => break other,
+            }
+        };
+        assert!(matches!(step, Step::Error(e) if e.message == RUNAWAY));
+    }
+}

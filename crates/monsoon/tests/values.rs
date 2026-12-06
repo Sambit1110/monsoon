@@ -228,3 +228,38 @@ fn shown_len_of_a_huge_shared_list_is_quick_and_past_the_cap() {
     }
     assert!(shown_len(&x) > MAX_TEXT_BYTES);
 }
+
+#[test]
+fn a_shape_shows_as_a_word_and_is_only_itself() {
+    use monsoon::engine::{ShapeKind, ThingId};
+    use monsoon::value::Thing;
+    let a = Value::Thing(Thing {
+        id: ThingId(1),
+        kind: ShapeKind::Circle,
+    });
+    let b = Value::Thing(Thing {
+        id: ThingId(2),
+        kind: ShapeKind::Circle,
+    });
+    assert_eq!(format_value(&a), "a circle");
+    assert!(monsoon::ops::is(&a, &a.clone()));
+    assert!(!monsoon::ops::is(&a, &b));
+    assert!(!monsoon::ops::is(&a, &Value::Text("a circle".into())));
+}
+
+#[test]
+fn a_shape_joins_text_and_sits_in_lists_but_has_no_order() {
+    use monsoon::engine::{ShapeKind, ThingId};
+    use monsoon::value::Thing;
+    let sq = Value::Thing(Thing {
+        id: ThingId(3),
+        kind: ShapeKind::Square,
+    });
+    let joined = monsoon::ops::add(&text("I see "), &sq, 1).unwrap();
+    assert_eq!(format_value(&joined), "I see a square");
+    let list = Value::List(List::new(vec![sq.clone(), Value::Number(1.0)]));
+    assert_eq!(format_value(&list), "a square, 1");
+    assert_eq!(monsoon::ops::show(&list, 1).unwrap(), "a square, 1");
+    assert!(monsoon::ops::more(&sq, &sq, 1).is_err());
+    assert!(monsoon::ops::less(&sq, &sq, 1).is_err());
+}
