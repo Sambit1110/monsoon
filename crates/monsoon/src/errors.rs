@@ -104,5 +104,6 @@ pub const LEGEND_TWICE: &str = "`{c}` already has a line saying what it is, on l
 pub const LEGEND_SHAPE: &str = "A legend line looks like `T is tree, solid` or `@ is hero, picture knight`.";
 pub const LEGEND_CHAR: &str = "`{c}` can't be used in a map: `.` and spaces are empty ground, `#` starts a note, and digits are for doors.";
 pub const LEGEND_NEEDS_PICTURE: &str = "`{name}` isn't a built-in picture, so say which picture to use, like `{c} is {name}, picture knight`.";
+pub const LEGEND_KEYWORD: &str = "`{name}` is a Monsoon word, so a group can't be called `{name}`. Use another name with the picture, like `{c} is gold_{name}, picture {name}`.";
 pub const GROUP_SET: &str = "`{name}` is a group from the map's legend, so it can't be set to something else. Use another name.";
 pub const GROUND_WHAT: &str = "`ground` needs a picture name or a PNG file in quotes, like `ground dirt` or `ground \"sand.png\"`.";

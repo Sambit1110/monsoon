@@ -487,7 +487,7 @@ impl Checker {
             }
         }
         let mut top = Scope {
-            known: Vec::new(),
+            known: self.legend_names.clone(),
             assigned: self.globals.clone(),
             in_word: false,
         };

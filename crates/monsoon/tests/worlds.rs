@@ -337,3 +337,27 @@ fn group_set_to_block_input() {
     let src = "c is coin\nworld\n    c\nto spend with coin\n    print coin\n";
     assert_eq!(err(src), (4, GROUP_SET_TEXT.into()));
 }
+
+#[test]
+fn legend_names_are_usable_at_top_level() {
+    let src = "c is coin\n@ is hero, picture knight\nworld\n    c@\nprint coin\nmove hero right 1\nx of hero = 3\n";
+    assert!(compile(src).is_ok(), "{:?}", compile(src).err());
+}
+
+#[test]
+fn a_legend_named_key_teaches_another_name() {
+    let src = "k is key\nworld\n    k\n";
+    assert_eq!(
+        err(src),
+        (1, "`key` is a Monsoon word, so a group can't be called `key`. Use another name with the picture, like `k is gold_key, picture key`.".into())
+    );
+    assert!(compile("k is gold_key, picture key\nworld\n    k\n").is_ok());
+}
+
+#[test]
+fn other_words_as_legend_names_keep_the_reserved_word_error() {
+    assert_eq!(
+        err("l is left\nworld\n    l\n").1,
+        "`left` is a Monsoon word, so it can't be used as a name. Try another name, like `my_left`."
+    );
+}

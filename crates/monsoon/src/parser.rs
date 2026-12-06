@@ -1,10 +1,11 @@
 //! Turn Monsoon source into a syntax tree. Hand-written recursive descent.
 
+use crate::assets::BUILTIN_PICTURES;
 use crate::ast::*;
 use crate::engine::ShapeKind;
 use crate::errors::{
     COLOUR_UNKNOWN, EVENT_NESTED, EVERY_NUMBER, EVERY_POSITIVE, GROUND_WHAT, HIDE_NOT_YET,
-    KEY_NAMES, LEGEND_SHAPE, MonsoonError, PICTURE_COLOUR, PICTURE_WHAT, PLAY_WHAT, TOO_BIG,
+    KEY_NAMES, LEGEND_KEYWORD, LEGEND_SHAPE, MonsoonError, PICTURE_COLOUR, PICTURE_WHAT, PLAY_WHAT, TOO_BIG,
     WHEN_SHAPE,
 };
 use crate::habits::{else_line, is_other_else_word};
@@ -286,6 +287,14 @@ impl Parser<'_> {
         }
         let name_token = self.peek().clone();
         if name_token.kind == TokenKind::Word {
+            if BUILTIN_PICTURES.contains(&name_token.value.as_str()) {
+                return Err(MonsoonError::new(
+                    line,
+                    LEGEND_KEYWORD
+                        .replace("{name}", &name_token.value)
+                        .replace("{c}", &ch.to_string()),
+                ));
+            }
             return Err(self.keyword_as_name(&name_token));
         }
         if name_token.kind != TokenKind::Name {
