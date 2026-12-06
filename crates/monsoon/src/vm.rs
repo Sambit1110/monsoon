@@ -479,14 +479,51 @@ impl<'p> Vm<'p> {
             }
             Op::End => return Ok(Flow::Pause(Step::Finished)),
             Op::EndEvent => return Ok(Flow::Pause(Step::EventDone)),
-            // Task 6 gives these their meaning; text programs never contain them.
-            Op::MakeShape(_)
-            | Op::Move(_)
-            | Op::MoveTo
-            | Op::GetProp(_)
-            | Op::SetProp(_)
-            | Op::RemoveThing
-            | Op::Background => return Err(MonsoonError::new(line, OUR_BUG)),
+            Op::MakeShape(kind) => {
+                let text = self.pop()?;
+                let y = self.pop()?;
+                let x = self.pop()?;
+                let size = self.pop()?;
+                let colour = self.pop()?;
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                let v = ops::make_shape(stage, *kind, &colour, &size, &x, &y, &text, line)?;
+                self.push(v);
+            }
+            Op::Move(dir) => {
+                let amount = self.pop()?;
+                let thing = self.pop()?;
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                ops::move_shape(stage, &thing, *dir, &amount, line)?;
+            }
+            Op::MoveTo => {
+                let y = self.pop()?;
+                let x = self.pop()?;
+                let thing = self.pop()?;
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                ops::move_to(stage, &thing, &x, &y, line)?;
+            }
+            Op::GetProp(prop) => {
+                let thing = self.pop()?;
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                let v = ops::get_prop(stage, *prop, &thing, line)?;
+                self.push(v);
+            }
+            Op::SetProp(prop) => {
+                let value = self.pop()?;
+                let thing = self.pop()?;
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                ops::set_prop(stage, *prop, &thing, &value, line)?;
+            }
+            Op::RemoveThing => {
+                let thing = self.pop()?;
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                ops::remove_shape(stage, &thing, line)?;
+            }
+            Op::Background => {
+                let v = self.pop()?;
+                let colour = ops::colour_for(&v, line)?;
+                host.stage().ok_or_else(|| self.bug())?.set_background(colour);
+            }
             Op::Wait => {
                 let v = self.pop()?;
                 let seconds = ops::wait_seconds(&v, line)?;

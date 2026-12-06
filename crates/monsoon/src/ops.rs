@@ -1,6 +1,10 @@
 //! What each Monsoon operation does at run time, and the message when it can't.
 
-use crate::errors::{LIST_TOO_BIG, MonsoonError, TEXT_TOO_LONG, TOO_BIG};
+use crate::ast::{Dir, Prop};
+use crate::engine::{Colour, Engine, ShapeKind, ThingId};
+use crate::errors::{
+    LIST_TOO_BIG, MonsoonError, SIZE_POSITIVE, TEXT_ONLY, TEXT_TOO_LONG, TOO_BIG,
+};
 use crate::value::{List, Value, format_value, same, shown_len, tidy_number};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -341,4 +345,160 @@ pub fn wait_seconds(v: &Value, line: usize) -> Res<f64> {
             "`wait` needs a number of seconds, like `wait 1 second`.",
         ),
     }
+}
+
+// ---- shapes ----
+
+const COLOUR_LIST: &str =
+    "red, orange, yellow, green, blue, purple, pink, brown, black, white, grey";
+
+/// How a value's kind is named in a message.
+fn kind_name(v: &Value) -> &'static str {
+    match v {
+        Value::Number(_) => "a number",
+        Value::Text(_) => "text",
+        Value::Bool(_) => "yes/no",
+        Value::List(_) => "a list",
+        Value::Thing(_) => "a shape",
+    }
+}
+
+/// The shape a value is, or the message for a value that isn't one or was removed.
+fn shape_of(word: &str, v: &Value, stage: &Engine, line: usize) -> Res<ThingId> {
+    match v {
+        Value::Thing(t) => {
+            if stage.thing(t.id).removed {
+                return fail(
+                    line,
+                    format!("That {} has been removed from the game.", t.kind.name()),
+                );
+            }
+            Ok(t.id)
+        }
+        other => fail(
+            line,
+            format!(
+                "`{word}` needs a shape, like `ball = circle red`, but this is {}.",
+                kind_name(other)
+            ),
+        ),
+    }
+}
+
+fn number_for(word: &str, example: &str, v: &Value, line: usize) -> Res<f64> {
+    match v {
+        Value::Number(x) => Ok(*x),
+        _ => fail(line, format!("`{word}` needs a number, like `{example}`.")),
+    }
+}
+
+fn size_for(v: &Value, line: usize) -> Res<f64> {
+    let size = number_for("size of", "size of ball = 2", v, line)?;
+    if size > 0.0 {
+        Ok(size)
+    } else {
+        fail(line, SIZE_POSITIVE)
+    }
+}
+
+/// A value as a colour: its shown form must be a colour's name.
+pub fn colour_for(v: &Value, line: usize) -> Res<Colour> {
+    let shown = show(v, line)?;
+    match Colour::from_name(&shown) {
+        Some(c) => Ok(c),
+        None => fail(
+            line,
+            format!("Monsoon doesn't know the colour \"{shown}\". Colours: {COLOUR_LIST}."),
+        ),
+    }
+}
+
+/// Makes a shape from colour, size, x, y and text values.
+#[allow(clippy::too_many_arguments)]
+pub fn make_shape(
+    stage: &mut Engine,
+    kind: ShapeKind,
+    colour: &Value,
+    size: &Value,
+    x: &Value,
+    y: &Value,
+    text: &Value,
+    line: usize,
+) -> Res<Value> {
+    let colour = colour_for(colour, line)?;
+    let size = size_for(size, line)?;
+    let x = number_for("x of", "x of ball = 5", x, line)?;
+    let y = number_for("y of", "y of ball = 5", y, line)?;
+    let text = if kind == ShapeKind::Text { show(text, line)? } else { String::new() };
+    let id = stage.make(kind, colour, size, x, y, text);
+    Ok(Value::Thing(crate::value::Thing { id, kind }))
+}
+
+pub fn move_shape(stage: &mut Engine, thing: &Value, dir: Dir, amount: &Value, line: usize) -> Res<()> {
+    let id = shape_of("move", thing, stage, line)?;
+    let n = number_for("move", "move ball left 1", amount, line)?;
+    let t = stage.thing_mut(id);
+    match dir {
+        Dir::Left => t.x -= n,
+        Dir::Right => t.x += n,
+        Dir::Up => t.y -= n,
+        Dir::Down => t.y += n,
+    }
+    Ok(())
+}
+
+pub fn move_to(stage: &mut Engine, thing: &Value, x: &Value, y: &Value, line: usize) -> Res<()> {
+    let id = shape_of("move", thing, stage, line)?;
+    let x = number_for("move to", "move ball to 3, 4", x, line)?;
+    let y = number_for("move to", "move ball to 3, 4", y, line)?;
+    let t = stage.thing_mut(id);
+    t.x = x;
+    t.y = y;
+    Ok(())
+}
+
+fn prop_word(prop: Prop) -> &'static str {
+    match prop {
+        Prop::X => "x of",
+        Prop::Y => "y of",
+        Prop::Size => "size of",
+        Prop::Colour => "colour of",
+        Prop::Text => "text of",
+    }
+}
+
+pub fn get_prop(stage: &Engine, prop: Prop, thing: &Value, line: usize) -> Res<Value> {
+    let id = shape_of(prop_word(prop), thing, stage, line)?;
+    let t = stage.thing(id);
+    Ok(match prop {
+        Prop::X => Value::Number(t.x),
+        Prop::Y => Value::Number(t.y),
+        Prop::Size => Value::Number(t.size),
+        Prop::Colour => Value::Text(t.colour.name().into()),
+        Prop::Text if t.kind == ShapeKind::Text => Value::Text(t.text.as_str().into()),
+        Prop::Text => return fail(line, TEXT_ONLY),
+    })
+}
+
+pub fn set_prop(stage: &mut Engine, prop: Prop, thing: &Value, value: &Value, line: usize) -> Res<()> {
+    let id = shape_of(prop_word(prop), thing, stage, line)?;
+    match prop {
+        Prop::X => stage.thing_mut(id).x = number_for("x of", "x of ball = 5", value, line)?,
+        Prop::Y => stage.thing_mut(id).y = number_for("y of", "y of ball = 5", value, line)?,
+        Prop::Size => stage.thing_mut(id).size = size_for(value, line)?,
+        Prop::Colour => stage.thing_mut(id).colour = colour_for(value, line)?,
+        Prop::Text => {
+            if stage.thing(id).kind != ShapeKind::Text {
+                return fail(line, TEXT_ONLY);
+            }
+            stage.thing_mut(id).text = show(value, line)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn remove_shape(stage: &mut Engine, thing: &Value, line: usize) -> Res<()> {
+    let id = shape_of("remove", thing, stage, line)?;
+    stage.remove(id);
+    Ok(())
 }

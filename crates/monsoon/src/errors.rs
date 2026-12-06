@@ -55,3 +55,7 @@ pub const EVENT_NESTED: &str =
     "A `when`, `every` or `forever` block must start at the left edge, not inside another block.";
 pub const EVENT_SUBJECT: &str = "`{name}` needs to be set outside any block before a `when` block can use it, like `{name} = circle red`.";
 pub const ASK_IN_GAME: &str = "`ask` works in text programs, not in games.";
+
+// Game messages found while the game runs.
+pub const SIZE_POSITIVE: &str = "A size must be more than 0.";
+pub const TEXT_ONLY: &str = "Only a text shape has `text of`, like `label = text \"Hi\"`.";

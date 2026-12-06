@@ -3,7 +3,8 @@
 
 use monsoon::compile::compile;
 use monsoon::errors::OUR_BUG;
-use monsoon::host::ScriptedHost;
+use monsoon::engine::Engine;
+use monsoon::host::{Host, ScriptedHost};
 use monsoon::tokens::{COLOURS, GAME_WORDS, KEYWORDS};
 use monsoon::vm::{RunResult, Step, Vm, run_program};
 
@@ -39,6 +40,30 @@ enum Outcome {
     StillRunning,
 }
 
+/// A scripted host that also has a stage, so game programs can run.
+struct StageHost {
+    inner: ScriptedHost,
+    engine: Engine,
+}
+
+impl Host for StageHost {
+    fn show(&mut self, text: &str) {
+        self.inner.show(text);
+    }
+    fn ask(&mut self, prompt: &str) -> Option<String> {
+        self.inner.ask(prompt)
+    }
+    fn sleep(&mut self, seconds: f64) {
+        self.inner.sleep(seconds);
+    }
+    fn random(&mut self) -> f64 {
+        self.inner.random()
+    }
+    fn stage(&mut self) -> Option<&mut Engine> {
+        Some(&mut self.engine)
+    }
+}
+
 /// Compile and drive a source; Err(why) when something panicked or hit a Monsoon bug.
 fn drive(src: &str) -> Result<Outcome, String> {
     let outcome = std::panic::catch_unwind(|| {
@@ -49,12 +74,8 @@ fn drive(src: &str) -> Result<Outcome, String> {
             }
             Err(_) => return Ok(Outcome::CompileError),
         };
-        if program.is_game {
-            // Game ops run in the window; the VM side of them is covered by the game tests.
-            return Ok(Outcome::Finished);
-        }
         let mut vm = Vm::new(&program);
-        let mut host = ScriptedHost::new(&[]);
+        let mut host = StageHost { inner: ScriptedHost::new(&[]), engine: Engine::new() };
         for _ in 0..50 {
             match vm.run(&mut host, 1000) {
                 Step::Finished => return Ok(Outcome::Finished),

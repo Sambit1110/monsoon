@@ -12,6 +12,10 @@ pub trait Host {
     fn sleep(&mut self, seconds: f64);
     /// A random number, 0 ≤ n < 1.
     fn random(&mut self) -> f64;
+    /// The game's shapes, when this host runs a game. Text hosts have none.
+    fn stage(&mut self) -> Option<&mut crate::engine::Engine> {
+        None
+    }
 }
 
 /// A host for tests and golden files: answers come from a list, everything is recorded.
