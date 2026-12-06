@@ -81,3 +81,9 @@ pub const PICTURE_ONLY: &str = "Only a picture has `picture of`, like `chest = p
 pub const NO_COLOUR: &str = "A picture keeps its own colours, so it has no `colour of`.";
 pub const PICTURE_RUNTIME: &str = "Monsoon doesn't know the picture \"{shown}\". Use a built-in picture like \"knight\", or a picture file your program names in quotes, like `picture \"hero.png\"`.";
 pub const NEEDS_TEXT: &str = "`picture of` needs a picture name in quotes, like `picture of hero = \"slime\"`.";
+
+// Picture and sound files, before the window opens.
+pub const FILE_MISSING: &str = "Can't find the {kind} {file} next to {mon}.";
+pub const FILE_BROKEN: &str = "Monsoon couldn't read {file}. Check that it really is a {format} file.";
+pub const PICTURE_TOO_BIG: &str = "{file} is {w} × {h} pixels. Pictures can be at most 2048 × 2048.";
+pub const FILE_TOO_BIG: &str = "{file} is too big. Picture and sound files can be at most 20 MB.";

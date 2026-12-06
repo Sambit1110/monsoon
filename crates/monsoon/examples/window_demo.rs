@@ -18,7 +18,7 @@ async fn main() {
             break;
         }
         let lb = letterbox(screen_width(), screen_height());
-        render(&items, &lb);
+        render(&items, &lb, &[]);
         next_frame().await;
     }
 }
