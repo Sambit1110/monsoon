@@ -77,3 +77,11 @@ fn colours_know_their_names() {
     assert_eq!(Colour::Red.rgb(), (230, 41, 55));
     assert_eq!(Colour::ALL.map(|c| c.name()).join(", "), "red, orange, yellow, green, blue, purple, pink, brown, black, white, grey");
 }
+#[test]
+fn a_removed_shape_never_touches_the_edge() {
+    let mut g = e();
+    let a = g.make(ShapeKind::Circle, Colour::Red, 1.0, 1.0, 8.0, String::new());
+    assert!(g.touching_edge(a));
+    g.remove(a);
+    assert!(!g.touching_edge(a));
+}

@@ -214,6 +214,9 @@ impl Engine {
     /// Has the shape reached any side of the screen (or gone past it)?
     pub fn touching_edge(&self, a: ThingId) -> bool {
         let t = self.thing(a);
+        if t.removed {
+            return false;
+        }
         let (w, h) = t.half_extent();
         t.x - w <= 0.5 || t.x + w >= COLUMNS + 0.5 || t.y - h <= 0.5 || t.y + h >= ROWS + 0.5
     }
