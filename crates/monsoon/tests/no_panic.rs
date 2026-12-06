@@ -296,7 +296,7 @@ const SOUND_WORDS: &[&str] = &["coin", "hit", "door", "click", "con", "banana", 
 
 fn game_expr(rng: &mut Rng, huge: &str) -> String {
     let leaves = [
-        "1", "0.5", "-3", "0", "speed", "n", "x of a", "y of b", "size of a", "x of t",
+        "1", "0.5", "-3", "0", "pace", "n", "x of a", "y of b", "size of a", "x of t",
         "random 1 to 20", "length of text of t",
     ];
     match rng.below(10) {
@@ -321,7 +321,7 @@ fn game_statement(rng: &mut Rng, huge: &str, out: &mut String, indent: &str) {
         9 => format!("text of {} = {}", shape(rng), rng.pick(&["\"hey\"", "n", "x of a"])),
         10 => format!("print {}", e(rng)),
         11 | 12 => format!("n = n + {}", e(rng)),
-        13 | 14 => format!("speed = speed * {}", rng.pick(&["2", "1000", "speed", "-1"])),
+        13 | 14 => format!("pace = pace * {}", rng.pick(&["2", "1000", "pace", "-1"])),
         15 => format!("remove {}", shape(rng)),
         16 => "stop".to_string(),
         17 => format!("wait {} seconds", rng.pick(&["0", "0.05", "0.5"])),
@@ -343,7 +343,7 @@ fn game_statement(rng: &mut Rng, huge: &str, out: &mut String, indent: &str) {
 fn game_source(rng: &mut Rng, huge: &str) -> String {
     let mut src = String::new();
     if rng.below(8) != 0 {
-        src.push_str("a = circle red\nb = square blue at 4, 4\nt = text \"hi\"\nspeed = 1\nn = 0\n");
+        src.push_str("a = circle red\nb = square blue at 4, 4\nt = text \"hi\"\npace = 1\nn = 0\n");
     }
     for _ in 0..rng.below(4) {
         game_statement(rng, huge, &mut src, "");

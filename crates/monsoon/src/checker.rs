@@ -2,11 +2,13 @@
 
 use crate::assets::{BUILTIN_PICTURES, BUILTIN_SOUNDS};
 use crate::ast::{
-    AssetSource, EventOther, EventTrigger, Expr, ExprKind, Program, Prop, Stmt, StmtKind,
+    AssetSource, EventOther, EventTrigger, Expr, ExprKind, Legend, Program, Prop, Stmt, StmtKind,
+    WorldMap,
 };
 use crate::bytecode::{FileKind, FileUse};
 use crate::errors::{
-    ASK_IN_GAME, EVENT_NESTED, EVENT_SUBJECT, GAMES_ONLY, MUSIC_NONE, MonsoonError, PICTURE_TYPE, PICTURE_QUOTED, PICTURE_NEEDS_QUOTES, SOUND_QUOTED,
+    ASK_IN_GAME, EVENT_NESTED, EVENT_SUBJECT, GAMES_ONLY, GROUP_SET, LEGEND_CHAR, LEGEND_MISSING,
+    LEGEND_NEEDS_PICTURE, LEGEND_NO_MAP, LEGEND_TWICE, MUSIC_NONE, MonsoonError, PICTURE_TYPE, PICTURE_QUOTED, PICTURE_NEEDS_QUOTES, SOUND_QUOTED,
     PICTURE_UNKNOWN, PICTURE_UNKNOWN_HINT, SOUND_TYPE, SOUND_UNKNOWN, SOUND_UNKNOWN_HINT,
 };
 use crate::suggest::closest_word;
@@ -28,6 +30,10 @@ pub struct CheckedProgram {
     pub is_game: bool,
     /// Every picture and sound file named in quotes, first use only, in source order.
     pub files: Vec<FileUse>,
+    /// The map under `world`, if the program has one (already checked).
+    pub world: Option<WorldMap>,
+    /// The legend lines, in source order (already checked).
+    pub legend: Vec<Legend>,
 }
 
 // Words a suggestion may offer, by where the mistake is.
@@ -113,8 +119,18 @@ pub fn assigned_names(body: &[Stmt]) -> Vec<String> {
 /// Check a program for mistakes the student can fix before running it.
 pub fn check(program: Program, source: &str) -> Result<CheckedProgram, MonsoonError> {
     let lines: Vec<String> = source.split('\n').map(String::from).collect();
-    let top_names = assigned_names(&program.body);
-    let mut globals = top_names.clone();
+    let mut top_names = assigned_names(&program.body);
+    // Legend names are set before line 1.
+    let mut globals: Vec<String> = Vec::new();
+    for l in &program.legend {
+        push_unique(&mut globals, &l.name);
+    }
+    for n in &top_names {
+        push_unique(&mut globals, n);
+    }
+    for l in &program.legend {
+        push_unique(&mut top_names, &l.name);
+    }
     for s in &program.body {
         if let StmtKind::Event { body, .. } = &s.kind {
             collect(body, &mut globals);
@@ -124,12 +140,36 @@ pub fn check(program: Program, source: &str) -> Result<CheckedProgram, MonsoonEr
         words: Vec::new(),
         globals,
         top_names,
+        legend_names: program.legend.iter().map(|l| l.name.clone()).collect(),
         lines,
     };
+    c.legend(&program.legend, program.world.as_ref())?;
     let mut body = program.body;
     c.run(&mut body)?;
     let mut found = Scan::default();
     scan_stmts(&body, &mut found);
+    if program.world.is_some() {
+        found.game = true;
+    }
+    for l in &program.legend {
+        if let Some(AssetSource::File(file)) = &l.picture {
+            found.files.push(FileUse {
+                kind: FileKind::Picture,
+                file: file.clone(),
+                line: l.line,
+            });
+        }
+    }
+    // Files are listed in source order, whether a legend line or a statement named them first.
+    found.files.sort_by_key(|u| u.line);
+    let mut seen: Vec<(FileKind, String)> = Vec::new();
+    found.files.retain(|u| {
+        let key = (u.kind, u.file.clone());
+        !seen.contains(&key) && {
+            seen.push(key);
+            true
+        }
+    });
     if found.game
         && let Some(line) = found.ask
     {
@@ -146,6 +186,8 @@ pub fn check(program: Program, source: &str) -> Result<CheckedProgram, MonsoonEr
         globals: c.globals,
         is_game: found.game,
         files: found.files,
+        world: program.world,
+        legend: program.legend,
     })
 }
 
@@ -259,6 +301,10 @@ fn scan_stmt(s: &Stmt, f: &mut Scan) {
             f.game = true;
             scan_expr(v, f);
         }
+        StmtKind::Ground(source) => {
+            f.game = true;
+            f.source(FileKind::Picture, source, s.line);
+        }
         StmtKind::PlaySound(source) => {
             f.play.get_or_insert((s.line, "play"));
             f.source(FileKind::Sound, source, s.line);
@@ -340,10 +386,71 @@ struct Checker {
     globals: Vec<String>,
     /// Names assigned at the top level (the only names an event may be about).
     top_names: Vec<String>,
+    /// Names the legend makes into groups.
+    legend_names: Vec<String>,
     lines: Vec<String>,
 }
 
 impl Checker {
+    /// Check the legend against the map. The first mistake in source order wins.
+    fn legend(&self, legend: &[Legend], world: Option<&WorldMap>) -> Result<(), MonsoonError> {
+        let mut first: Option<MonsoonError> = None;
+        let mut note = |e: MonsoonError| {
+            if first.as_ref().is_none_or(|f| e.line < f.line) {
+                first = Some(e);
+            }
+        };
+        for (i, l) in legend.iter().enumerate() {
+            let c = l.ch.to_string();
+            if world.is_none() {
+                note(MonsoonError::new(
+                    l.line,
+                    LEGEND_NO_MAP.replace("{c}", &c).replace("{name}", &l.name),
+                ));
+            } else if l.ch == '.' || l.ch == ' ' || l.ch == '#' || l.ch.is_ascii_digit() {
+                note(MonsoonError::new(l.line, LEGEND_CHAR.replace("{c}", &c)));
+            } else if let Some(earlier) = legend[..i].iter().find(|e| e.ch == l.ch) {
+                note(MonsoonError::new(
+                    l.line,
+                    LEGEND_TWICE
+                        .replace("{c}", &c)
+                        .replace("{line}", &earlier.line.to_string()),
+                ));
+            } else if let Some(source) = &l.picture {
+                if let Err(e) = self.picture(source, l.line) {
+                    note(e);
+                }
+            } else if !BUILTIN_PICTURES.contains(&l.name.as_str()) {
+                let message = match closest_word(&l.name, BUILTIN_PICTURES) {
+                    Some(s) => PICTURE_UNKNOWN_HINT
+                        .replace("{suggestion}", s)
+                        .replace("{word}", &l.name),
+                    None => LEGEND_NEEDS_PICTURE
+                        .replace("{name}", &l.name)
+                        .replace("{c}", &c),
+                };
+                note(MonsoonError::new(l.line, message));
+            }
+        }
+        if let Some(world) = world {
+            'rows: for (n, (line, row)) in world.rows.iter().enumerate() {
+                for ch in row.chars() {
+                    if ch != ' ' && ch != '.' && !legend.iter().any(|l| l.ch == ch) {
+                        let c = ch.to_string();
+                        note(MonsoonError::new(
+                            *line,
+                            LEGEND_MISSING
+                                .replace("{row}", &(n + 1).to_string())
+                                .replace("{c}", &c),
+                        ));
+                        break 'rows;
+                    }
+                }
+            }
+        }
+        first.map_or(Ok(()), Err)
+    }
+
     fn word(&self, name: &str) -> Option<&WordInfo> {
         self.words.iter().find(|(n, _)| n == name).map(|(_, w)| w)
     }
@@ -429,6 +536,9 @@ impl Checker {
         let line = s.line;
         match &mut s.kind {
             StmtKind::Assign { name, value } => {
+                if self.legend_names.contains(name) {
+                    return Err(MonsoonError::new(line, GROUP_SET.replace("{name}", name)));
+                }
                 self.expr(value, scope)?;
                 if self.word(name).is_some() {
                     return Err(MonsoonError::new(
@@ -565,6 +675,7 @@ impl Checker {
                 self.expr(value, scope)?;
             }
             StmtKind::Background(v) | StmtKind::RemoveThing(v) => self.expr(v, scope)?,
+            StmtKind::Ground(source) => self.picture(source, line)?,
             // Top-level events are handled in `run`; one reaching here is inside a block.
             StmtKind::Event { .. } => return Err(MonsoonError::new(line, EVENT_NESTED)),
         }

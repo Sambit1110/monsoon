@@ -100,6 +100,8 @@ pub enum Op {
     RemoveThing,
     /// Pops a colour.
     Background,
+    /// `ground`: the constant is the picture's name or file.
+    Ground(u32),
     /// Pops y, x, size; the constant is the picture's name or file; pushes the picture.
     MakePicture(u32),
     /// `play sound`: the constant is the sound's name or file.
@@ -156,6 +158,40 @@ pub struct Program {
     pub is_game: bool,
     /// Every picture and sound file the program names, first use only, in source order.
     pub files: Vec<FileUse>,
+    /// The map under `world`, if the program has one.
+    pub world: Option<World>,
+}
+
+/// A map read from a `world` block. The tile in column `c` of row `r` has `x = c`, `y = r`
+/// (both counted from 1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct World {
+    pub width: u32,
+    pub height: u32,
+    pub tiles: Vec<Tile>,
+    pub groups: Vec<GroupInfo>,
+}
+
+/// One map character that is not empty ground.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tile {
+    pub x: u32,
+    pub y: u32,
+    /// An index into `World::groups`.
+    pub group: u32,
+}
+
+/// One legend line, as a group.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupInfo {
+    pub name: String,
+    /// The global slot that holds the group.
+    pub slot: u32,
+    /// A built-in picture name, or a file name as written.
+    pub picture: String,
+    pub solid: bool,
+    /// True if the legend character appears exactly once in the map.
+    pub single: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +286,10 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
     if failed {
         return Err(MonsoonError::new(1, OUR_BUG));
     }
+    let world = build_world(checked, &mut failed);
+    if failed {
+        return Err(MonsoonError::new(1, OUR_BUG));
+    }
     Ok(Program {
         main: c.chunk,
         words,
@@ -257,6 +297,62 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
         events,
         is_game: checked.is_game,
         files: checked.files.clone(),
+        world,
+    })
+}
+
+/// The tiles and groups of the map. One group per legend line, in legend order.
+fn build_world(checked: &CheckedProgram, failed: &mut bool) -> Option<World> {
+    let map = checked.world.as_ref()?;
+    let count = |ch: char| {
+        map.rows
+            .iter()
+            .map(|(_, row)| row.chars().filter(|&c| c == ch).count())
+            .sum::<usize>()
+    };
+    let mut groups = Vec::new();
+    for l in &checked.legend {
+        let Some(slot) = checked.globals.iter().position(|n| *n == l.name) else {
+            *failed = true;
+            continue;
+        };
+        let picture = match &l.picture {
+            Some(AssetSource::BuiltIn(p) | AssetSource::File(p)) => p.clone(),
+            None => l.name.clone(),
+        };
+        groups.push(GroupInfo {
+            name: l.name.clone(),
+            slot: slot as u32,
+            picture,
+            solid: l.solid,
+            single: count(l.ch) == 1,
+        });
+    }
+    let mut tiles = Vec::new();
+    let mut width = 0;
+    for (r, (_, row)) in map.rows.iter().enumerate() {
+        let mut columns = 0;
+        for (c, ch) in row.chars().enumerate() {
+            columns = c + 1;
+            if ch == ' ' || ch == '.' {
+                continue;
+            }
+            match checked.legend.iter().position(|l| l.ch == ch) {
+                Some(group) => tiles.push(Tile {
+                    x: c as u32 + 1,
+                    y: r as u32 + 1,
+                    group: group as u32,
+                }),
+                None => *failed = true,
+            }
+        }
+        width = width.max(columns);
+    }
+    Some(World {
+        width: width as u32,
+        height: map.rows.len() as u32,
+        tiles,
+        groups,
     })
 }
 
@@ -557,6 +653,10 @@ impl<'a> Compiler<'a> {
             StmtKind::Background(e) => {
                 self.expr(e);
                 self.emit(Op::Background, line);
+            }
+            StmtKind::Ground(source) => {
+                let c = self.source_constant(source);
+                self.emit(Op::Ground(c), line);
             }
             StmtKind::PlaySound(source) => {
                 let c = self.source_constant(source);
@@ -875,6 +975,7 @@ fn op_text(program: &Program, chunk: &Chunk, op: &Op) -> String {
         Op::SetProp(p) => format!("set {} of", prop_word(*p)),
         Op::RemoveThing => "remove shape".into(),
         Op::Background => "background".into(),
+        Op::Ground(c) => format!("ground {}", constant_text(chunk, *c)),
         Op::MakePicture(c) => format!("make picture {}", constant_text(chunk, *c)),
         Op::PlaySound(c) => format!("play sound {}", constant_text(chunk, *c)),
         Op::PlayMusic(c) => format!("play music {}", constant_text(chunk, *c)),

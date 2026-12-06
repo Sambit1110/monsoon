@@ -3,8 +3,9 @@
 use crate::ast::*;
 use crate::engine::ShapeKind;
 use crate::errors::{
-    COLOUR_UNKNOWN, EVENT_NESTED, EVERY_NUMBER, EVERY_POSITIVE, HIDE_NOT_YET, KEY_NAMES,
-    MonsoonError, PICTURE_COLOUR, PICTURE_WHAT, PLAY_WHAT, TOO_BIG, WHEN_SHAPE,
+    COLOUR_UNKNOWN, EVENT_NESTED, EVERY_NUMBER, EVERY_POSITIVE, GROUND_WHAT, HIDE_NOT_YET,
+    KEY_NAMES, LEGEND_SHAPE, MonsoonError, PICTURE_COLOUR, PICTURE_WHAT, PLAY_WHAT, TOO_BIG,
+    WHEN_SHAPE,
 };
 use crate::habits::{else_line, is_other_else_word};
 use crate::tokenizer::tokenize;
@@ -33,9 +34,15 @@ pub fn parse(source: &str) -> Result<Program, MonsoonError> {
         .split('\n')
         .map(|l| l.strip_suffix('\r').unwrap_or(l))
         .collect();
+    let has_world = tokens
+        .windows(2)
+        .any(|w| w[0].kind == TokenKind::Word && w[0].value == "world" && w[1].kind == TokenKind::Newline);
     let mut parser = Parser {
         tokens,
         lines,
+        has_world,
+        world: None,
+        legend: Vec::new(),
         pos: 0,
         brackets: 0,
         expr_depth: 0,
@@ -47,6 +54,10 @@ pub fn parse(source: &str) -> Result<Program, MonsoonError> {
 struct Parser<'a> {
     tokens: Vec<Token>,
     lines: Vec<&'a str>,
+    /// True if the program has a `world` line (so a loose `x is 5` is a broken legend line).
+    has_world: bool,
+    world: Option<WorldMap>,
+    legend: Vec<Legend>,
     pos: usize,
     /// Brackets open right now.
     brackets: usize,
@@ -203,15 +214,107 @@ impl Parser<'_> {
         if self.peek().kind != TokenKind::Eof {
             return Err(self.not_understood());
         }
-        Ok(Program { body })
+        Ok(Program {
+            body,
+            world: self.world.take(),
+            legend: std::mem::take(&mut self.legend),
+        })
     }
 
     fn statements(&mut self, depth: usize) -> PResult<Vec<Stmt>> {
         let mut body = Vec::new();
         while !matches!(self.peek().kind, TokenKind::Eof | TokenKind::Dedent) {
+            if depth == 0 && self.top_level_map_line()? {
+                continue;
+            }
             body.push(self.statement(depth)?);
         }
         Ok(body)
+    }
+
+    /// A `world` line with its rows, or a legend line, at the left edge. True if one was read.
+    fn top_level_map_line(&mut self) -> PResult<bool> {
+        let t = self.peek().clone();
+        if t.kind == TokenKind::Word && t.value == "world" && self.peek_at(1).kind == TokenKind::Newline {
+            self.next();
+            self.next();
+            let mut rows = Vec::new();
+            while self.peek().kind == TokenKind::MapRow {
+                let row = self.next();
+                rows.push((row.line, row.value));
+            }
+            self.world = Some(WorldMap { line: t.line, rows });
+            return Ok(true);
+        }
+        let is_char = t.kind == TokenKind::LegendChar;
+        let one_letter = t.kind == TokenKind::Name
+            && t.value.chars().count() == 1
+            && self.peek_at(1).kind == TokenKind::Word
+            && self.peek_at(1).value == "is";
+        if !is_char && !one_letter {
+            return Ok(false);
+        }
+        let start = self.pos;
+        match self.legend_line(&t, is_char) {
+            Ok(legend) => {
+                self.legend.push(legend);
+                Ok(true)
+            }
+            Err(e) if is_char || self.has_world => Err(e),
+            Err(_) => {
+                // `x is 5` in a program with no map: whatever it was before.
+                self.pos = start;
+                Ok(false)
+            }
+        }
+    }
+
+    /// `T is tree, solid, picture knight`, with the first token still to come.
+    fn legend_line(&mut self, first: &Token, is_char: bool) -> PResult<Legend> {
+        let line = first.line;
+        let shape = || MonsoonError::new(line, LEGEND_SHAPE);
+        let ch = if is_char {
+            first.value.chars().next()
+        } else {
+            // Names are lower-case; the map is not, so read the character from the line itself.
+            self.lines.get(line - 1).and_then(|l| l.chars().next())
+        }
+        .ok_or_else(shape)?;
+        self.next();
+        if !self.eat_word("is") {
+            return Err(shape());
+        }
+        let name_token = self.peek().clone();
+        if name_token.kind == TokenKind::Word {
+            return Err(self.keyword_as_name(&name_token));
+        }
+        if name_token.kind != TokenKind::Name {
+            return Err(shape());
+        }
+        self.next();
+        let mut solid = false;
+        let mut picture = None;
+        while self.is_symbol(",") {
+            self.next();
+            if !solid && self.eat_word("solid") {
+                solid = true;
+            } else if picture.is_none() && self.eat_word("picture") {
+                picture = Some(self.asset_source(line, LEGEND_SHAPE)?);
+            } else {
+                return Err(shape());
+            }
+        }
+        if !self.at_line_end() {
+            return Err(shape());
+        }
+        self.end_of_line()?;
+        Ok(Legend {
+            line,
+            ch,
+            name: name_token.value,
+            solid,
+            picture,
+        })
     }
 
     /// The indented lines under a block line such as `if`.
@@ -303,6 +406,10 @@ impl Parser<'_> {
             "background" => {
                 self.next();
                 StmtKind::Background(self.expr()?)
+            }
+            "ground" => {
+                self.next();
+                StmtKind::Ground(self.asset_source(line, GROUND_WHAT)?)
             }
             "hide" => return Err(MonsoonError::new(line, HIDE_NOT_YET)),
             "when" => return self.when(depth),

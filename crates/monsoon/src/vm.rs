@@ -545,6 +545,8 @@ impl<'p> Vm<'p> {
                 let colour = ops::colour_for(&v, line)?;
                 host.stage().ok_or_else(|| self.bug())?.set_background(colour);
             }
+            // The ground is drawn by the engine, which arrives in the next task.
+            Op::Ground(_) => {}
             Op::MakePicture(c) => {
                 let y = self.pop()?;
                 let x = self.pop()?;
@@ -720,6 +722,7 @@ mod tests {
             events: vec![],
             is_game: false,
             files: vec![],
+            world: None,
         };
         let mut vm = Vm::new(&program);
         let mut host = ScriptedHost::new(&[]);

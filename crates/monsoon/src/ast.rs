@@ -228,6 +228,8 @@ pub enum StmtKind {
         value: Expr,
     },
     Background(Expr),
+    /// `ground grass` or `ground "sand.png"`: the picture tiled under the whole world.
+    Ground(AssetSource),
     PlaySound(AssetSource),
     PlayMusic(AssetSource),
     StopMusic,
@@ -240,7 +242,26 @@ pub enum StmtKind {
     },
 }
 
+/// The rows of a `world` map: the line `world` is on, and each row with its own line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorldMap {
+    pub line: usize,
+    pub rows: Vec<(usize, String)>,
+}
+
+/// A legend line like `T is tree, solid`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Legend {
+    pub line: usize,
+    pub ch: char,
+    pub name: String,
+    pub solid: bool,
+    pub picture: Option<AssetSource>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
     pub body: Vec<Stmt>,
+    pub world: Option<WorldMap>,
+    pub legend: Vec<Legend>,
 }

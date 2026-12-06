@@ -733,6 +733,7 @@ mod tasks {
                 .collect(),
             is_game: true,
             files: vec![],
+            world: None,
         }
     }
 

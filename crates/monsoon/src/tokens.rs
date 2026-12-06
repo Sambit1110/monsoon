@@ -9,6 +9,10 @@ pub enum TokenKind {
     Indent,
     Dedent,
     Eof,
+    /// One row of a `world` map: the text after the map's left edge, trailing spaces kept.
+    MapRow,
+    /// The first character of a legend line like `@ is hero`; the value is that character.
+    LegendChar,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +49,19 @@ pub const GAME_WORDS: &[&str] = &[
     "play",
     "sound",
     "music",
+    "world",
+    "solid",
+    "ground",
+    "camera",
+    "moves",
+    "follows",
+    "chases",
+    "wanders",
+    "stops",
+    "speed",
+    "that",
+    "on",
+    "screen",
 ];
 
 /// Every Monsoon word other than the game words and colours.
