@@ -23,13 +23,11 @@ struct SoundState {
 impl SoundState {
     fn get_samples(&mut self, n: usize) -> &[f32] {
         let data = self.data.get(self.sample..).unwrap_or(&[]);
+        let data = data.get(..n).unwrap_or(data);
 
-        self.sample += n;
+        self.sample += data.len();
 
-        match data.get(..n) {
-            Some(data) => data,
-            None => data,
-        }
+        data
     }
 
     fn rewind(&mut self) {
@@ -140,7 +138,9 @@ impl Mixer {
             loop {
                 let samples = sound.get_samples(remainder);
 
-                for (b, s) in buffer.iter_mut().zip(samples) {
+                // Each pass through the loop continues where the last one ended.
+                let filled = buffer.len() - remainder;
+                for (b, s) in buffer[filled..].iter_mut().zip(samples) {
                     *b += s * volume;
                 }
 
@@ -213,4 +213,173 @@ pub fn load_samples_from_file(bytes: &[u8]) -> Result<Vec<f32>, ()> {
     }
 
     Ok(frames)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 16-bit PCM WAV file made from `samples`.
+    fn wav(channels: u16, rate: u32, samples: &[i16]) -> Vec<u8> {
+        let data_len = (samples.len() * 2) as u32;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data_len).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&channels.to_le_bytes());
+        b.extend_from_slice(&rate.to_le_bytes());
+        b.extend_from_slice(&(rate * channels as u32 * 2).to_le_bytes());
+        b.extend_from_slice(&(channels * 2).to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&data_len.to_le_bytes());
+        for s in samples {
+            b.extend_from_slice(&s.to_le_bytes());
+        }
+        b
+    }
+
+    fn close(a: &[f32], b: &[f32]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.001)
+    }
+
+    #[test]
+    fn garbage_and_empty_bytes_are_an_error() {
+        assert!(load_samples_from_file(b"not a sound at all").is_err());
+        assert!(load_samples_from_file(&[]).is_err());
+    }
+
+    #[test]
+    fn a_truncated_wav_is_an_error() {
+        let bytes = wav(1, 44100, &[1000, 2000, 3000, 4000]);
+        assert!(load_samples_from_file(&bytes[..20]).is_err());
+        // Header intact but the sample data cut short.
+        assert!(load_samples_from_file(&bytes[..bytes.len() - 3]).is_err());
+    }
+
+    #[test]
+    fn a_zero_rate_or_three_channel_wav_is_an_error() {
+        assert!(load_samples_from_file(&wav(1, 0, &[1, 2, 3, 4])).is_err());
+        assert!(load_samples_from_file(&wav(3, 44100, &[1, 2, 3, 4, 5, 6])).is_err());
+    }
+
+    #[test]
+    fn mono_is_doubled_to_stereo() {
+        let frames = load_samples_from_file(&wav(1, 44100, &[16384, -16384])).unwrap();
+        assert!(close(&frames, &[0.5, 0.5, -0.5, -0.5]), "{frames:?}");
+    }
+
+    #[test]
+    fn stereo_is_kept_as_it_is() {
+        let frames = load_samples_from_file(&wav(2, 44100, &[16384, -16384, 8192, 0])).unwrap();
+        assert!(close(&frames, &[0.5, -0.5, 0.25, 0.0]), "{frames:?}");
+    }
+
+    #[test]
+    fn a_half_rate_wav_is_resampled_to_twice_as_long() {
+        let frames = load_samples_from_file(&wav(1, 22050, &[16384, -16384])).unwrap();
+        assert_eq!(frames.len(), 8);
+        assert_eq!(frames.len() % 2, 0);
+        assert!(close(&frames[..4], &[0.5, 0.5, 0.5, 0.5]), "{frames:?}");
+        assert!(close(&frames[4..], &[-0.5, -0.5, -0.5, -0.5]), "{frames:?}");
+    }
+
+    #[test]
+    fn an_odd_stereo_sample_count_never_panics_and_stays_even() {
+        for rate in [44100, 22050, 8000, 48000] {
+            if let Ok(frames) = load_samples_from_file(&wav(2, rate, &[100, 200, 300])) {
+                assert_eq!(frames.len() % 2, 0, "rate {rate}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_empty_wav_loads_as_nothing() {
+        for rate in [44100, 22050] {
+            if let Ok(frames) = load_samples_from_file(&wav(1, rate, &[])) {
+                assert!(frames.is_empty());
+            }
+        }
+    }
+
+    fn mixer_with(id: u32, data: Vec<f32>) -> (Mixer, MixerControl) {
+        let (builder, ctrl) = Mixer::new();
+        ctrl.tx.send(AudioMessage::AddSound(id, data)).unwrap();
+        (builder.build(), ctrl)
+    }
+
+    fn params(looped: bool, volume: f32) -> PlaySoundParams {
+        PlaySoundParams { looped, volume }
+    }
+
+    #[test]
+    fn a_sound_plays_once_at_its_volume_then_ends() {
+        let (mut mixer, ctrl) = mixer_with(0, vec![1.0, 1.0, 0.5, 0.5]);
+        ctrl.play(0, params(false, 0.5));
+        let mut buf = [9.0; 6];
+        mixer.fill_audio_buffer(&mut buf, 3);
+        assert_eq!(buf, [0.5, 0.5, 0.25, 0.25, 0.0, 0.0]);
+        assert!(mixer.mixer_state.is_empty());
+        mixer.fill_audio_buffer(&mut buf, 3);
+        assert_eq!(buf, [0.0; 6]);
+    }
+
+    #[test]
+    fn a_looped_sound_repeats_until_stopped() {
+        let (mut mixer, ctrl) = mixer_with(0, vec![1.0, 2.0]);
+        ctrl.play(0, params(true, 1.0));
+        let mut buf = [0.0; 5];
+        mixer.fill_audio_buffer(&mut buf, 2);
+        assert_eq!(buf, [1.0, 2.0, 1.0, 2.0, 1.0]);
+        assert_eq!(mixer.mixer_state.len(), 1);
+        ctrl.stop_all(0);
+        mixer.fill_audio_buffer(&mut buf, 2);
+        assert_eq!(buf, [0.0; 5]);
+        assert!(mixer.mixer_state.is_empty());
+    }
+
+    #[test]
+    fn stopping_one_sound_leaves_the_others() {
+        let (mut mixer, ctrl) = mixer_with(0, vec![1.0, 1.0]);
+        ctrl.tx.send(AudioMessage::AddSound(1, vec![2.0, 2.0])).unwrap();
+        ctrl.play(0, params(true, 1.0));
+        ctrl.play(1, params(true, 1.0));
+        ctrl.stop_all(0);
+        let mut buf = [0.0; 2];
+        mixer.fill_audio_buffer(&mut buf, 1);
+        assert_eq!(buf, [2.0, 2.0]);
+    }
+
+    #[test]
+    fn playing_an_unknown_sound_does_nothing() {
+        let (mut mixer, ctrl) = mixer_with(0, vec![1.0, 1.0]);
+        ctrl.play(7, params(false, 1.0));
+        let mut buf = [0.0; 2];
+        mixer.fill_audio_buffer(&mut buf, 1);
+        assert_eq!(buf, [0.0; 2]);
+    }
+
+    #[test]
+    fn an_empty_looped_sound_does_not_hang() {
+        let (mut mixer, ctrl) = mixer_with(0, vec![]);
+        ctrl.play(0, params(true, 1.0));
+        let mut buf = [1.0; 4];
+        mixer.fill_audio_buffer(&mut buf, 2);
+        assert_eq!(buf, [0.0; 4]);
+        assert!(mixer.mixer_state.is_empty());
+    }
+
+    #[test]
+    fn load_hands_a_decoded_sound_to_the_mixer() {
+        let (builder, ctrl) = Mixer::new();
+        let mut mixer = builder.build();
+        assert_eq!(ctrl.load(b"garbage"), None);
+        let id = ctrl.load(&wav(1, 44100, &[16384])).unwrap();
+        ctrl.play(id, params(false, 1.0));
+        let mut buf = [0.0; 2];
+        mixer.fill_audio_buffer(&mut buf, 1);
+        assert!(close(&buf, &[0.5, 0.5]), "{buf:?}");
+    }
 }

@@ -110,6 +110,9 @@ mod tests {
 
     #[test]
     fn broken_bytes_give_a_silent_sound() {
+        // The decoder itself, whatever the machine's speakers are doing.
+        assert!(mixer::load_samples_from_file(b"not a sound at all").is_err());
+
         let ctx = AudioContext::new();
         let sound = Sound::load(&ctx, b"not a sound at all");
         sound.play(
