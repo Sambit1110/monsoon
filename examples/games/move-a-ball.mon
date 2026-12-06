@@ -1,0 +1,15 @@
+# Move a ball with the arrow keys. Each press moves it one tile.
+background black
+ball = circle red
+
+when left key
+    move ball left 1
+
+when right key
+    move ball right 1
+
+when up key
+    move ball up 1
+
+when down key
+    move ball down 1

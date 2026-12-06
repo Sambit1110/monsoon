@@ -1,0 +1,29 @@
+# Catch the falling star with the blue square. Use the left and right keys.
+# If a star reaches the bottom of the screen, the game ends.
+score = 0
+background black
+player = square blue at 10.5, 14
+star = circle yellow size 0.8 at random 1 to 20, 1.5
+label = text "Score: 0" at 2, 1
+
+when left key
+    move player left 1
+
+when right key
+    move player right 1
+
+# The star falls a little on every frame.
+forever
+    move star down 0.1
+
+# A catch: score a point and put the star back at the top.
+when star touches player
+    score = score + 1
+    text of label = "Score: " + score
+    x of star = random 1 to 20
+    y of star = 1.5
+
+# A miss: the star touched the bottom edge.
+when star touches edge
+    print "Game over! You scored " + score
+    stop

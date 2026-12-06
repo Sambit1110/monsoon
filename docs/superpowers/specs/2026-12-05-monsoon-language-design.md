@@ -231,6 +231,8 @@ total = plus with 3, 4
 
 ### 5.9 Games
 
+**Superseded:** the games design (`docs/superpowers/specs/2026-12-06-monsoon-games-design.md`) replaces this section.
+
 **The screen.** A square game screen, 400 × 400 points. The middle is `0, 0`; `x` goes
 right, `y` goes **up**, like a maths-class graph. Edges are at -200 and 200. **(call)**
 
