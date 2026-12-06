@@ -182,3 +182,49 @@ fn list_edits_are_shared() {
     l.remove_at(0);
     assert_eq!(format_value(&Value::List(alias)), "2, 3");
 }
+
+#[test]
+fn shown_len_matches_the_shown_text() {
+    use monsoon::value::shown_len;
+    let list = |items: Vec<Value>| Value::List(List::new(items));
+    let shared = list(vec![Value::Number(12.5), text("héllo"), Value::Bool(true)]);
+    let cases = vec![
+        Value::Number(-0.25),
+        Value::Bool(false),
+        text(""),
+        text("日本"),
+        list(vec![]),
+        list(vec![list(vec![])]),
+        list(vec![list(vec![]), list(vec![])]),
+        list(vec![Value::Number(1.0), list(vec![]), text("a")]),
+        shared.clone(),
+        list(vec![
+            shared.clone(),
+            shared.clone(),
+            list(vec![shared.clone(), text("z")]),
+        ]),
+        list(vec![
+            list(vec![list(vec![Value::Bool(false)])]),
+            Value::Number(3.0),
+        ]),
+    ];
+    for v in &cases {
+        assert_eq!(
+            shown_len(v),
+            format_value(v).len(),
+            "for {}",
+            format_value(v)
+        );
+    }
+}
+
+#[test]
+fn shown_len_of_a_huge_shared_list_is_quick_and_past_the_cap() {
+    use monsoon::ops::MAX_TEXT_BYTES;
+    use monsoon::value::shown_len;
+    let mut x = Value::List(List::new(vec![Value::Number(1.0)]));
+    for _ in 0..200 {
+        x = Value::List(List::new(vec![x.clone(), x]));
+    }
+    assert!(shown_len(&x) > MAX_TEXT_BYTES);
+}

@@ -4,7 +4,7 @@ use crate::bytecode::{Chunk, Op, Program, Slot};
 use crate::errors::{MonsoonError, OUR_BUG, RUNAWAY};
 use crate::host::Host;
 use crate::ops;
-use crate::value::{List, Value, format_value, to_answer};
+use crate::value::{List, Value, to_answer};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// The most frames (main counts as one) before a program is runaway recursion.
@@ -298,11 +298,11 @@ impl<'p> Vm<'p> {
             }
             Op::Ask => {
                 let prompt = self.pop()?;
-                return Ok(Flow::Pause(Step::Ask(format_value(&prompt))));
+                return Ok(Flow::Pause(Step::Ask(ops::show(&prompt, line)?)));
             }
             Op::Print => {
                 let v = self.pop()?;
-                host.show(&format_value(&v));
+                host.show(&ops::show(&v, line)?);
             }
             Op::Random => {
                 let to = self.pop()?;

@@ -1,6 +1,9 @@
 //! Values a Monsoon program works with, and how numbers are shown and compared.
 
 use std::cell::{Ref, RefCell};
+use std::collections::HashMap;
+
+use crate::ops::MAX_TEXT_BYTES;
 use std::rc::Rc;
 
 #[derive(Clone, Debug)]
@@ -22,6 +25,11 @@ impl List {
 
     pub fn ptr_eq(&self, other: &List) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// An identity for this list, the same for every clone of it.
+    pub fn addr(&self) -> usize {
+        Rc::as_ptr(&self.0) as usize
     }
 
     pub fn items(&self) -> Ref<'_, Vec<Value>> {
@@ -186,6 +194,67 @@ pub fn format_value(v: &Value) -> String {
         }
     }
     out
+}
+
+/// How many bytes `format_value(v)` would produce, worked out without building the text.
+/// Counts are saturating, and the work stops once the answer is past `MAX_TEXT_BYTES`
+/// (then the result is only known to be over the cap). Each distinct list is measured
+/// once, so a list that holds the same list many times costs little.
+pub fn shown_len(v: &Value) -> usize {
+    // A shown value is a run of pieces joined by ", ": (pieces, bytes in the pieces).
+    fn total((pieces, bytes): (usize, usize)) -> usize {
+        pieces
+            .saturating_sub(1)
+            .saturating_mul(2)
+            .saturating_add(bytes)
+    }
+    fn leaf(v: &Value) -> (usize, usize) {
+        match v {
+            Value::Number(n) => (1, format_number(*n).len()),
+            Value::Text(t) => (1, t.len()),
+            Value::Bool(b) => (1, if *b { 3 } else { 2 }),
+            Value::List(_) => (1, 0),
+        }
+    }
+    let Value::List(top) = v else {
+        return total(leaf(v));
+    };
+    let mut done: HashMap<usize, (usize, usize)> = HashMap::new();
+    let mut stack: Vec<(List, bool)> = vec![(top.clone(), false)];
+    while let Some((list, visited)) = stack.pop() {
+        if done.contains_key(&list.addr()) {
+            continue;
+        }
+        let items = list.items();
+        if items.is_empty() {
+            done.insert(list.addr(), (1, 0));
+            continue;
+        }
+        if !visited {
+            stack.push((list.clone(), true));
+            for item in items.iter() {
+                if let Value::List(inner) = item
+                    && !done.contains_key(&inner.addr())
+                {
+                    stack.push((inner.clone(), false));
+                }
+            }
+            continue;
+        }
+        let mut sum = (0usize, 0usize);
+        for item in items.iter() {
+            let part = match item {
+                Value::List(inner) => done[&inner.addr()],
+                other => leaf(other),
+            };
+            sum = (sum.0.saturating_add(part.0), sum.1.saturating_add(part.1));
+        }
+        if total(sum) > MAX_TEXT_BYTES {
+            return total(sum);
+        }
+        done.insert(list.addr(), sum);
+    }
+    total(done[&top.addr()])
 }
 
 fn plain(text: &str) -> String {

@@ -824,3 +824,50 @@ fn d13_a_list_at_the_cap_refuses_one_more_item() {
     let list = Value::List(monsoon::value::List::new(vec![Value::Number(1.0)]));
     monsoon::ops::list_add(&Value::Number(2.0), &list, 4, Some("l")).unwrap();
 }
+
+// D13 (showing a list): a list that holds the same list many times can show as far more
+// text than fits. The shown size is worked out first (each distinct list once), so the
+// program ends with the too-long message at once instead of building the text.
+const DOUBLING: &str = "x = list 1\nrepeat 35 times\n    x = list x, x\n";
+
+#[test]
+fn d13_printing_a_huge_shared_list_is_refused_before_it_is_built() {
+    let src = format!("{DOUBLING}print x\n");
+    let (shown, result) = run_src(&src, &[]);
+    assert!(shown.is_empty());
+    assert_eq!(
+        result,
+        RunResult::Error(MonsoonError::new(4, TEXT_TOO_LONG))
+    );
+}
+
+#[test]
+fn d13_asking_with_a_huge_shared_list_is_refused_before_it_is_built() {
+    let src = format!("{DOUBLING}answer = ask x\nprint answer\n");
+    let (_, result) = run_src(&src, &["hi"]);
+    assert_eq!(
+        result,
+        RunResult::Error(MonsoonError::new(4, TEXT_TOO_LONG))
+    );
+}
+
+#[test]
+fn d13_text_contains_a_huge_shared_list_is_refused_before_it_is_built() {
+    let src = format!("{DOUBLING}if \"abc\" contains x\n    print \"yes\"\n");
+    let (shown, result) = run_src(&src, &[]);
+    assert!(shown.is_empty());
+    assert_eq!(
+        result,
+        RunResult::Error(MonsoonError::new(4, TEXT_TOO_LONG))
+    );
+}
+
+#[test]
+fn d13_a_shared_list_that_still_fits_prints_in_full() {
+    let (shown, result) = run_src(
+        "x = list 1\nrepeat 3 times\n    x = list x, x\nprint x\n",
+        &[],
+    );
+    assert_eq!(result, RunResult::Finished);
+    assert_eq!(shown, ["1, 1, 1, 1, 1, 1, 1, 1"]);
+}

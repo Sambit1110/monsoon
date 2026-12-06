@@ -1,7 +1,7 @@
 //! What each Monsoon operation does at run time, and the message when it can't.
 
 use crate::errors::{LIST_TOO_BIG, MonsoonError, TEXT_TOO_LONG, TOO_BIG};
-use crate::value::{List, Value, format_value, same, tidy_number};
+use crate::value::{List, Value, format_value, same, shown_len, tidy_number};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub const LIST_IN_ITSELF: &str = "A list can't be put inside itself.";
@@ -39,10 +39,19 @@ fn plural(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
-fn quoted(v: &Value) -> String {
+/// How a value looks when shown, or the too-long error when that text would pass the cap.
+/// The size is worked out first, so a huge text is never built just to be refused.
+pub fn show(v: &Value, line: usize) -> Res<String> {
+    if shown_len(v) > MAX_TEXT_BYTES {
+        return fail(line, TEXT_TOO_LONG);
+    }
+    Ok(format_value(v))
+}
+
+fn quoted(v: &Value, line: usize) -> Res<String> {
     match v {
-        Value::Text(s) => format!("\"{s}\""),
-        other => format_value(other),
+        Value::Text(s) => Ok(format!("\"{s}\"")),
+        other => show(other, line),
     }
 }
 
@@ -149,7 +158,7 @@ pub fn at_most(a: &Value, b: &Value, line: usize) -> Res<bool> {
 pub fn contains(a: &Value, b: &Value, line: usize) -> Res<bool> {
     match a {
         Value::List(l) => Ok(l.items().iter().any(|x| same(x, b))),
-        Value::Text(s) => Ok(plain(s).contains(&plain(&format_value(b)))),
+        Value::Text(s) => Ok(plain(s).contains(&plain(&show(b, line)?))),
         _ => fail(line, "`contains` only works with text and lists."),
     }
 }
@@ -179,7 +188,7 @@ pub fn item(list: &Value, index: &Value, line: usize, label: Option<&str>) -> Re
             "{} has {}, so there is no item {}.",
             named(label),
             plural(items.len(), "item"),
-            format_value(index)
+            show(index, line)?
         ),
     )
 }
@@ -226,13 +235,6 @@ pub fn too_long(left: usize, right: usize) -> bool {
     left.checked_add(right).is_none_or(|n| n > MAX_TEXT_BYTES)
 }
 
-fn shown_len(v: &Value) -> usize {
-    match v {
-        Value::Text(s) => s.len(),
-        other => format_value(other).len(),
-    }
-}
-
 /// True when a list that already holds `len` items may not take another.
 pub fn list_is_full(len: usize) -> bool {
     len >= MAX_LIST_ITEMS
@@ -264,7 +266,7 @@ pub fn list_remove(value: &Value, list: &Value, line: usize, label: Option<&str>
             format!(
                 "{} doesn't have {} in it, so it can't be removed.",
                 named(label),
-                quoted(value)
+                quoted(value, line)?
             ),
         ),
     }
