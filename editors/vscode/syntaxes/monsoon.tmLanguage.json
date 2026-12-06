@@ -1,0 +1,55 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Monsoon",
+  "scopeName": "source.monsoon",
+  "comment": "The three word lists below are copies of KEYWORDS, GAME_WORDS and COLOURS in crates/monsoon/src/tokens.rs. When a word is added there, add it to the same list here (crates/monsoon/tests/editor_words.rs checks they match).",
+  "patterns": [
+    { "include": "#note" },
+    { "include": "#text" },
+    { "include": "#block-header" },
+    { "include": "#number" },
+    { "include": "#keywords" },
+    { "include": "#game-words" },
+    { "include": "#colours" }
+  ],
+  "repository": {
+    "note": {
+      "comment": "A note runs from # to the end of the line.",
+      "name": "comment.line.number-sign.monsoon",
+      "match": "#.*$"
+    },
+    "text": {
+      "comment": "Text in double quotes (curly quotes too). Monsoon text has no escapes.",
+      "name": "string.quoted.double.monsoon",
+      "begin": "[\"“”]",
+      "end": "[\"“”]|$"
+    },
+    "block-header": {
+      "comment": "`to NAME` starts a block of your own.",
+      "match": "(?i)^\\s*(to)\\s+([a-z_][a-z0-9_]*)",
+      "captures": {
+        "1": { "name": "keyword.control.monsoon" },
+        "2": { "name": "entity.name.function.monsoon" }
+      }
+    },
+    "number": {
+      "name": "constant.numeric.monsoon",
+      "match": "\\b[0-9]+(?:\\.[0-9]+)?"
+    },
+    "keywords": {
+      "comment": "KEYWORDS in tokens.rs.",
+      "name": "keyword.control.monsoon",
+      "match": "(?i)\\b(?:print|ask|if|else|is|not|more|less|than|at|least|most|contains|and|or|repeat|times|until|for|each|from|to|in|list|add|remove|item|of|length|random|round|with|give|back|yes|no|stop|wait|second|seconds)\\b"
+    },
+    "game-words": {
+      "comment": "GAME_WORDS in tokens.rs. New game words go here.",
+      "name": "support.function.monsoon",
+      "match": "(?i)\\b(?:circle|square|text|size|background|move|left|right|up|down|hide|when|key|touches|edge|clicked|every|forever)\\b"
+    },
+    "colours": {
+      "comment": "COLOURS in tokens.rs.",
+      "name": "constant.language.colour.monsoon",
+      "match": "(?i)\\b(?:red|orange|yellow|green|blue|purple|pink|brown|black|white|grey)\\b"
+    }
+  }
+}

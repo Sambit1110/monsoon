@@ -1,0 +1,80 @@
+{
+  "name": "monsoon",
+  "displayName": "Monsoon",
+  "description": "Colours and a Run button for Monsoon (.mon) programs.",
+  "version": "0.1.0",
+  "publisher": "monsoon-lang",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Sambit1110/monsoon.git",
+    "directory": "editors/vscode"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "languages": [
+      {
+        "id": "monsoon",
+        "aliases": [
+          "Monsoon"
+        ],
+        "extensions": [
+          ".mon"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "monsoon",
+        "scopeName": "source.monsoon",
+        "path": "./syntaxes/monsoon.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "monsoon.runFile",
+        "title": "Run Monsoon file",
+        "category": "Monsoon",
+        "icon": "$(play)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "monsoon.runFile",
+          "when": "resourceLangId == monsoon",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "monsoon.runFile",
+          "when": "editorLangId == monsoon"
+        }
+      ]
+    },
+    "configurationDefaults": {
+      "[monsoon]": {
+        "editor.insertSpaces": true,
+        "editor.tabSize": 4
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "package": "tsc -p . && vsce package"
+  },
+  "devDependencies": {
+    "@types/vscode": "~1.85.0",
+    "@vscode/vsce": "^3.9.2",
+    "typescript": "~5.9.3"
+  }
+}
