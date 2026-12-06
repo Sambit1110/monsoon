@@ -122,6 +122,12 @@ unsafe fn play_forever(alsa: &Alsa, pcm_handle: *mut snd_pcm_t, mut mixer: Mixer
 
 fn audio_thread(library: String, builder: crate::mixer::MixerBuilder, ready: mpsc::Sender<bool>) {
     let opened = Alsa::load(&library).and_then(|alsa| {
+        // Without this, libasound writes "ALSA lib ..." lines to stderr when
+        // there is no sound card. Not every build of the library has it.
+        if let Some(set_handler) = alsa.snd_lib_error_set_handler {
+            // SAFETY: the handler matches the type ALSA documents, bar the `...`.
+            unsafe { set_handler(Some(quiet_error_handler)) };
+        }
         // SAFETY: the functions come from the library just loaded.
         unsafe { setup_pcm_device(&alsa) }.map(|pcm_handle| (alsa, pcm_handle))
     });
@@ -156,5 +162,31 @@ pub fn start_with_library(library: &str) -> Option<MixerControl> {
     match ready_rx.recv() {
         Ok(true) => Some(mixer_ctrl),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    const CHILD: &str = "MONSOON_ALSA_QUIET_CHILD";
+
+    /// Runs in the child process only: opens the audio device and does nothing else.
+    #[test]
+    fn alsa_quiet_child() {
+        if std::env::var_os(CHILD).is_some() {
+            let _ = crate::AudioContext::new();
+        }
+    }
+
+    #[test]
+    fn opening_the_device_prints_nothing_from_libasound() {
+        let exe = std::env::current_exe().unwrap();
+        let output = std::process::Command::new(exe)
+            .args(["snd::tests::alsa_quiet_child", "--exact", "--nocapture", "--test-threads=1"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        assert!(!stderr.contains("ALSA lib"), "{stderr}");
     }
 }
