@@ -479,6 +479,14 @@ impl<'p> Vm<'p> {
             }
             Op::End => return Ok(Flow::Pause(Step::Finished)),
             Op::EndEvent => return Ok(Flow::Pause(Step::EventDone)),
+            // Task 6 gives these their meaning; text programs never contain them.
+            Op::MakeShape(_)
+            | Op::Move(_)
+            | Op::MoveTo
+            | Op::GetProp(_)
+            | Op::SetProp(_)
+            | Op::RemoveThing
+            | Op::Background => return Err(MonsoonError::new(line, OUR_BUG)),
             Op::Wait => {
                 let v = self.pop()?;
                 let seconds = ops::wait_seconds(&v, line)?;

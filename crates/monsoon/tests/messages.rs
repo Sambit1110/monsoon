@@ -951,3 +951,23 @@ fn g7_events_cannot_be_nested() {
         )
     );
 }
+
+#[test]
+fn g8_event_subjects_must_be_set_at_the_top() {
+    assert_eq!(
+        compile_says("when ball touches edge\n    print 1"),
+        want(
+            1,
+            "`ball` needs to be set outside any block before a `when` block can use it, like `ball = circle red`.",
+            None
+        )
+    );
+}
+
+#[test]
+fn g9_ask_does_not_work_in_games() {
+    assert_eq!(
+        compile_says("ball = circle\nname = ask \"Name?\""),
+        want(2, "`ask` works in text programs, not in games.", None)
+    );
+}

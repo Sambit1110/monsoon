@@ -1,7 +1,7 @@
 //! Finds mistakes a student can fix before running the program.
 
-use crate::ast::{Expr, ExprKind, Program, Stmt, StmtKind};
-use crate::errors::{MonsoonError, OUR_BUG};
+use crate::ast::{EventOther, EventTrigger, Expr, ExprKind, Program, Stmt, StmtKind};
+use crate::errors::{ASK_IN_GAME, EVENT_NESTED, EVENT_SUBJECT, MonsoonError};
 use crate::suggest::closest_word;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -15,8 +15,10 @@ pub struct CheckedProgram {
     pub body: Vec<Stmt>,
     /// Words made with `to`, in definition order.
     pub words: Vec<(String, WordInfo)>,
-    /// Names assigned at the top level, in first-assignment order.
+    /// Names assigned at the top level in first-assignment order, then names assigned in event blocks.
     pub globals: Vec<String>,
+    /// True if the program has any shape, `move`, property, `background` or event block.
+    pub is_game: bool,
 }
 
 // Words a suggestion may offer, by where the mistake is.
@@ -102,24 +104,168 @@ pub fn assigned_names(body: &[Stmt]) -> Vec<String> {
 /// Check a program for mistakes the student can fix before running it.
 pub fn check(program: Program, source: &str) -> Result<CheckedProgram, MonsoonError> {
     let lines: Vec<String> = source.split('\n').map(String::from).collect();
-    let globals = assigned_names(&program.body);
+    let top_names = assigned_names(&program.body);
+    let mut globals = top_names.clone();
+    for s in &program.body {
+        if let StmtKind::Event { body, .. } = &s.kind {
+            collect(body, &mut globals);
+        }
+    }
     let mut c = Checker {
         words: Vec::new(),
         globals,
+        top_names,
         lines,
     };
     let mut body = program.body;
     c.run(&mut body)?;
+    let mut found = Scan::default();
+    scan_stmts(&body, &mut found);
+    if found.game
+        && let Some(line) = found.ask
+    {
+        return Err(MonsoonError::new(line, ASK_IN_GAME));
+    }
     Ok(CheckedProgram {
         body,
         words: c.words,
         globals: c.globals,
+        is_game: found.game,
     })
+}
+
+/// What a walk over the whole program found: game features, and the first `ask`.
+#[derive(Default)]
+struct Scan {
+    game: bool,
+    ask: Option<usize>,
+}
+
+fn scan_stmts(body: &[Stmt], f: &mut Scan) {
+    for s in body {
+        scan_stmt(s, f);
+    }
+}
+
+fn scan_stmt(s: &Stmt, f: &mut Scan) {
+    match &s.kind {
+        StmtKind::Assign { value, .. } => scan_expr(value, f),
+        StmtKind::Print(v) | StmtKind::Wait(v) | StmtKind::GiveBack(v) => scan_expr(v, f),
+        StmtKind::AskStmt(v) => {
+            f.ask.get_or_insert(s.line);
+            scan_expr(v, f);
+        }
+        StmtKind::If {
+            branches,
+            else_body,
+        } => {
+            for b in branches {
+                scan_expr(&b.cond, f);
+                scan_stmts(&b.body, f);
+            }
+            if let Some(eb) = else_body {
+                scan_stmts(eb, f);
+            }
+        }
+        StmtKind::RepeatTimes { count: e, body } | StmtKind::RepeatUntil { cond: e, body } => {
+            scan_expr(e, f);
+            scan_stmts(body, f);
+        }
+        StmtKind::ForRange { from, to, body, .. } => {
+            scan_expr(from, f);
+            scan_expr(to, f);
+            scan_stmts(body, f);
+        }
+        StmtKind::ForList { list, body, .. } => {
+            scan_expr(list, f);
+            scan_stmts(body, f);
+        }
+        StmtKind::ListAdd { value, list } | StmtKind::ListRemove { value, list } => {
+            scan_expr(value, f);
+            scan_expr(list, f);
+        }
+        StmtKind::Define { body, .. } => scan_stmts(body, f),
+        StmtKind::CallStmt { args, .. } => args.iter().for_each(|a| scan_expr(a, f)),
+        StmtKind::Stop => {}
+        StmtKind::Move { thing, amount, .. } => {
+            f.game = true;
+            scan_expr(thing, f);
+            scan_expr(amount, f);
+        }
+        StmtKind::MoveTo { thing, x, y } => {
+            f.game = true;
+            scan_expr(thing, f);
+            scan_expr(x, f);
+            scan_expr(y, f);
+        }
+        StmtKind::SetProp { thing, value, .. } => {
+            f.game = true;
+            scan_expr(thing, f);
+            scan_expr(value, f);
+        }
+        StmtKind::Background(v) | StmtKind::RemoveThing(v) => {
+            f.game = true;
+            scan_expr(v, f);
+        }
+        StmtKind::Event { body, .. } => {
+            f.game = true;
+            scan_stmts(body, f);
+        }
+    }
+}
+
+fn scan_expr(e: &Expr, f: &mut Scan) {
+    match &e.kind {
+        ExprKind::Num(_) | ExprKind::Text(_) | ExprKind::Bool(_) | ExprKind::Name(_) => {}
+        ExprKind::Binary { left, right, .. }
+        | ExprKind::Compare { left, right, .. }
+        | ExprKind::Logic { left, right, .. } => {
+            scan_expr(left, f);
+            scan_expr(right, f);
+        }
+        ExprKind::Neg(v) | ExprKind::Not(v) | ExprKind::Round(v) | ExprKind::Length(v) => {
+            scan_expr(v, f)
+        }
+        ExprKind::RandomItem(v) => scan_expr(v, f),
+        ExprKind::Ask(v) => {
+            f.ask.get_or_insert(e.line);
+            scan_expr(v, f);
+        }
+        ExprKind::Random { from, to } => {
+            scan_expr(from, f);
+            scan_expr(to, f);
+        }
+        ExprKind::Item { index, list } => {
+            scan_expr(index, f);
+            scan_expr(list, f);
+        }
+        ExprKind::ListLit(items) => items.iter().for_each(|i| scan_expr(i, f)),
+        ExprKind::CallExpr { args, .. } => args.iter().for_each(|a| scan_expr(a, f)),
+        ExprKind::Shape { size, at, text, .. } => {
+            f.game = true;
+            if let Some(s) = size {
+                scan_expr(s, f);
+            }
+            if let Some((x, y)) = at {
+                scan_expr(x, f);
+                scan_expr(y, f);
+            }
+            if let Some(t) = text {
+                scan_expr(t, f);
+            }
+        }
+        ExprKind::Prop { thing, .. } => {
+            f.game = true;
+            scan_expr(thing, f);
+        }
+    }
 }
 
 struct Checker {
     words: Vec<(String, WordInfo)>,
     globals: Vec<String>,
+    /// Names assigned at the top level (the only names an event may be about).
+    top_names: Vec<String>,
     lines: Vec<String>,
 }
 
@@ -154,7 +300,48 @@ impl Checker {
             assigned: self.globals.clone(),
             in_word: false,
         };
-        self.statements(body, &mut top)
+        for s in body.iter_mut() {
+            if let StmtKind::Event { trigger, body } = &mut s.kind {
+                self.event(s.line, trigger, body)?;
+            } else {
+                self.statement(s, &mut top)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A top-level event block: its subjects must be set at the top level.
+    fn event(
+        &self,
+        line: usize,
+        trigger: &EventTrigger,
+        body: &mut [Stmt],
+    ) -> Result<(), MonsoonError> {
+        let mut subjects: Vec<&String> = Vec::new();
+        match trigger {
+            EventTrigger::Touches { thing, other } => {
+                subjects.push(thing);
+                if let EventOther::Thing(o) = other {
+                    subjects.push(o);
+                }
+            }
+            EventTrigger::Clicked(thing) => subjects.push(thing),
+            EventTrigger::Key(_) | EventTrigger::Every(_) | EventTrigger::Forever => {}
+        }
+        for name in subjects {
+            if !self.top_names.contains(name) {
+                return Err(MonsoonError::new(
+                    line,
+                    EVENT_SUBJECT.replace("{name}", name),
+                ));
+            }
+        }
+        let mut scope = Scope {
+            known: self.globals.clone(),
+            assigned: self.globals.clone(),
+            in_word: false,
+        };
+        self.statements(body, &mut scope)
     }
 
     fn statements(&self, body: &mut [Stmt], scope: &mut Scope) -> Result<(), MonsoonError> {
@@ -266,13 +453,22 @@ impl Checker {
                 self.expr(v, scope)?;
             }
             StmtKind::Stop => {}
-            // Task 5 checks the game statements.
-            StmtKind::Move { .. }
-            | StmtKind::MoveTo { .. }
-            | StmtKind::SetProp { .. }
-            | StmtKind::Background(_)
-            | StmtKind::RemoveThing(_)
-            | StmtKind::Event { .. } => return Err(MonsoonError::new(line, OUR_BUG)),
+            StmtKind::Move { thing, amount, .. } => {
+                self.expr(thing, scope)?;
+                self.expr(amount, scope)?;
+            }
+            StmtKind::MoveTo { thing, x, y } => {
+                self.expr(thing, scope)?;
+                self.expr(x, scope)?;
+                self.expr(y, scope)?;
+            }
+            StmtKind::SetProp { thing, value, .. } => {
+                self.expr(thing, scope)?;
+                self.expr(value, scope)?;
+            }
+            StmtKind::Background(v) | StmtKind::RemoveThing(v) => self.expr(v, scope)?,
+            // Top-level events are handled in `run`; one reaching here is inside a block.
+            StmtKind::Event { .. } => return Err(MonsoonError::new(line, EVENT_NESTED)),
         }
         Ok(())
     }
@@ -414,10 +610,19 @@ impl Checker {
             ExprKind::CallExpr { name, args } => {
                 self.call(name, args, line, scope, false, Place::Value)?;
             }
-            // Task 5 checks the game values.
-            ExprKind::Shape { .. } | ExprKind::Prop { .. } => {
-                return Err(MonsoonError::new(line, OUR_BUG));
+            ExprKind::Shape { size, at, text, .. } => {
+                if let Some(s) = size {
+                    self.expr(s, scope)?;
+                }
+                if let Some((x, y)) = at {
+                    self.expr(x, scope)?;
+                    self.expr(y, scope)?;
+                }
+                if let Some(t) = text {
+                    self.expr(t, scope)?;
+                }
             }
+            ExprKind::Prop { thing, .. } => self.expr(thing, scope)?,
         }
         Ok(())
     }

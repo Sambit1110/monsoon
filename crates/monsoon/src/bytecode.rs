@@ -1,7 +1,11 @@
 //! The instructions the VM runs, the compiler that makes them, and the listing that shows them.
 
-use crate::ast::{BinOp, CompareOp, Expr, ExprKind, LogicOp, Stmt, StmtKind};
+use crate::ast::{
+    BinOp, CompareOp, Dir, EventOther, EventTrigger, Expr, ExprKind, Key, LogicOp, Prop, Stmt,
+    StmtKind,
+};
 use crate::checker::{CheckedProgram, assigned_names};
+use crate::engine::ShapeKind;
 use crate::errors::{MonsoonError, OUR_BUG};
 use crate::value::{Value, format_value};
 
@@ -82,6 +86,20 @@ pub enum Op {
     End,
     /// The end of an event block's chunk.
     EndEvent,
+    /// Pops text, y, x, size, colour; pushes the shape.
+    MakeShape(ShapeKind),
+    /// Pops the amount, then the shape.
+    Move(Dir),
+    /// Pops y, x, then the shape.
+    MoveTo,
+    /// Pops a shape, pushes the property.
+    GetProp(Prop),
+    /// Pops the value, then the shape.
+    SetProp(Prop),
+    /// Pops a shape.
+    RemoveThing,
+    /// Pops a colour.
+    Background,
 }
 
 #[derive(Debug, Clone)]
@@ -160,11 +178,51 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
     let main_stmts: Vec<&Stmt> = checked
         .body
         .iter()
-        .filter(|s| !matches!(s.kind, StmtKind::Define { .. }))
+        .filter(|s| !matches!(s.kind, StmtKind::Define { .. } | StmtKind::Event { .. }))
         .collect();
     let line = main_stmts.last().map_or(1, |s| s.line);
     c.emit(Op::End, line);
     failed |= c.failed;
+    let mut events = Vec::new();
+    for s in &checked.body {
+        if let StmtKind::Event { trigger, body } = &s.kind {
+            let slot = |name: &str| checked.globals.iter().position(|n| n == name);
+            let trigger_ops = match trigger {
+                EventTrigger::Key(k) => Some(Trigger::Key(*k)),
+                EventTrigger::Touches { thing, other } => slot(thing).and_then(|t| {
+                    let other = match other {
+                        EventOther::Edge => Some(Other::Edge),
+                        EventOther::Thing(o) => slot(o).map(|o| Other::Thing(o as u32)),
+                    }?;
+                    Some(Trigger::Touches {
+                        thing: t as u32,
+                        other,
+                    })
+                }),
+                EventTrigger::Clicked(thing) => slot(thing).map(|t| Trigger::Clicked(t as u32)),
+                EventTrigger::Every(n) => Some(Trigger::Every(*n)),
+                EventTrigger::Forever => Some(Trigger::Forever),
+            };
+            let Some(trigger_ops) = trigger_ops else {
+                failed = true;
+                continue;
+            };
+            let mut c = Compiler::new(
+                checked,
+                &event_header(trigger),
+                Vec::new(),
+                Vec::new(),
+                false,
+            );
+            c.statements(body);
+            c.emit(Op::EndEvent, last_line(body));
+            failed |= c.failed;
+            events.push(EventChunk {
+                trigger: trigger_ops,
+                chunk: c.chunk,
+            });
+        }
+    }
     if failed {
         return Err(MonsoonError::new(1, OUR_BUG));
     }
@@ -172,9 +230,56 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
         main: c.chunk,
         words,
         global_names: checked.globals.clone(),
-        events: Vec::new(),
-        is_game: false,
+        events,
+        is_game: checked.is_game,
     })
+}
+
+/// The listing's header line for an event block.
+fn event_header(trigger: &EventTrigger) -> String {
+    match trigger {
+        EventTrigger::Key(k) => {
+            let key = match k {
+                Key::Left => "left".to_string(),
+                Key::Right => "right".to_string(),
+                Key::Up => "up".to_string(),
+                Key::Down => "down".to_string(),
+                Key::Space => "space".to_string(),
+                Key::Letter(c) => c.to_string(),
+            };
+            format!("when {key} key")
+        }
+        EventTrigger::Touches { thing, other } => match other {
+            EventOther::Edge => format!("when {thing} touches edge"),
+            EventOther::Thing(o) => format!("when {thing} touches {o}"),
+        },
+        EventTrigger::Clicked(thing) => format!("when {thing} is clicked"),
+        EventTrigger::Every(n) => {
+            let shown = format_value(&Value::Number(*n));
+            let unit = if *n == 1.0 { "second" } else { "seconds" };
+            format!("every {shown} {unit}")
+        }
+        EventTrigger::Forever => "forever".to_string(),
+    }
+}
+
+fn prop_word(p: Prop) -> &'static str {
+    match p {
+        Prop::X => "x",
+        Prop::Y => "y",
+        Prop::Size => "size",
+        Prop::Colour => "colour",
+        Prop::Text => "text",
+    }
+}
+
+fn dir_word(d: Dir) -> &'static str {
+    match d {
+        Dir::Left => "left",
+        Dir::Right => "right",
+        Dir::Up => "up",
+        Dir::Down => "down",
+    }
 }
 
 fn find_define<'a>(s: &'a Stmt, word: &str) -> Option<&'a [Stmt]> {
@@ -403,14 +508,38 @@ impl<'a> Compiler<'a> {
                 self.expr(e);
                 self.emit(Op::Wait, line);
             }
-            // Task 5 compiles the game statements.
-            StmtKind::Move { .. }
-            | StmtKind::MoveTo { .. }
-            | StmtKind::SetProp { .. }
-            | StmtKind::Background(_)
-            | StmtKind::RemoveThing(_)
-            | StmtKind::Event { .. } => self.failed = true,
+            StmtKind::Move { thing, dir, amount } => {
+                self.expr(thing);
+                self.expr(amount);
+                self.emit(Op::Move(*dir), line);
+            }
+            StmtKind::MoveTo { thing, x, y } => {
+                self.expr(thing);
+                self.expr(x);
+                self.expr(y);
+                self.emit(Op::MoveTo, line);
+            }
+            StmtKind::SetProp { prop, thing, value } => {
+                self.expr(thing);
+                self.expr(value);
+                self.emit(Op::SetProp(*prop), line);
+            }
+            StmtKind::Background(e) => {
+                self.expr(e);
+                self.emit(Op::Background, line);
+            }
+            StmtKind::RemoveThing(e) => {
+                self.expr(e);
+                self.emit(Op::RemoveThing, line);
+            }
+            // Event blocks are compiled into their own chunks; the checker keeps them top-level.
+            StmtKind::Event { .. } => {}
         }
+    }
+
+    fn default_number(&mut self, n: f64, line: usize) {
+        let c = self.constant(Value::Number(n));
+        self.emit(Op::Constant(c), line);
     }
 
     fn expr(&mut self, e: &Expr) {
@@ -526,8 +655,43 @@ impl<'a> Compiler<'a> {
                 let w = self.word_index(name);
                 self.emit(Op::CallForValue(w, args.len() as u32), line);
             }
-            // Task 5 compiles the game values.
-            ExprKind::Shape { .. } | ExprKind::Prop { .. } => self.failed = true,
+            ExprKind::Shape {
+                shape,
+                colour,
+                size,
+                at,
+                text,
+            } => {
+                let colour = colour.as_deref().unwrap_or("white");
+                let c = self.constant(Value::Text(colour.into()));
+                self.emit(Op::Constant(c), line);
+                match size {
+                    Some(s) => self.expr(s),
+                    None => self.default_number(1.0, line),
+                }
+                match at {
+                    Some((x, y)) => {
+                        self.expr(x);
+                        self.expr(y);
+                    }
+                    None => {
+                        self.default_number(10.5, line);
+                        self.default_number(8.0, line);
+                    }
+                }
+                match text {
+                    Some(t) => self.expr(t),
+                    None => {
+                        let c = self.constant(Value::Text("".into()));
+                        self.emit(Op::Constant(c), line);
+                    }
+                }
+                self.emit(Op::MakeShape(*shape), line);
+            }
+            ExprKind::Prop { prop, thing } => {
+                self.expr(thing);
+                self.emit(Op::GetProp(*prop), line);
+            }
         }
     }
 }
@@ -632,16 +796,29 @@ fn op_text(program: &Program, chunk: &Chunk, op: &Op) -> String {
         Op::Wait => "wait".into(),
         Op::End => "end".into(),
         Op::EndEvent => "end of event".into(),
+        Op::MakeShape(k) => format!("make {}", k.name()),
+        Op::Move(d) => format!("move {}", dir_word(*d)),
+        Op::MoveTo => "move to".into(),
+        Op::GetProp(p) => format!("get {} of", prop_word(*p)),
+        Op::SetProp(p) => format!("set {} of", prop_word(*p)),
+        Op::RemoveThing => "remove shape".into(),
+        Op::Background => "background".into(),
     }
 }
 
-/// A readable list of every instruction, main first and then each word.
+/// A readable list of every instruction: main, then each word, then each event block.
 pub fn listing(program: &Program) -> String {
     let mut parts = Vec::new();
-    let chunks = std::iter::once(&program.main).chain(program.words.iter());
+    let events = program.events.iter().map(|e| &e.chunk);
+    let chunks = std::iter::once(&program.main)
+        .chain(program.words.iter())
+        .chain(events);
     for chunk in chunks {
+        let is_event = program.events.iter().any(|e| std::ptr::eq(&e.chunk, chunk));
         let mut text = if chunk.name == "main" && std::ptr::eq(chunk, &program.main) {
             "main\n".to_string()
+        } else if is_event {
+            format!("{}\n", chunk.name)
         } else if chunk.params.is_empty() {
             format!("to {}\n", chunk.name)
         } else {

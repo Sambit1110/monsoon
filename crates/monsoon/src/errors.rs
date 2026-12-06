@@ -53,3 +53,5 @@ pub const EVERY_POSITIVE: &str = "`every` needs a number of seconds more than 0.
 pub const HIDE_NOT_YET: &str = "`hide` isn't part of Monsoon games yet. To take a shape off the screen, use `remove` with its name, like `remove ball`.";
 pub const EVENT_NESTED: &str =
     "A `when`, `every` or `forever` block must start at the left edge, not inside another block.";
+pub const EVENT_SUBJECT: &str = "`{name}` needs to be set outside any block before a `when` block can use it, like `{name} = circle red`.";
+pub const ASK_IN_GAME: &str = "`ask` works in text programs, not in games.";
