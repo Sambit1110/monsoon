@@ -60,7 +60,7 @@ monsoon bytecode hello.mon
 
 ### Make a game
 
-Monsoon is also for making games. Games need Monsoon 0.2.0 or newer. If `monsoon run` doesn't open a window, run the install line again to get the latest version.
+Monsoon is also for making games. Games arrive in Monsoon 0.2.0, which isn't released yet. Monsoon 0.1.0 can't run them, so this section is for when 0.2.0 comes out.
 
 Save this as `move-a-ball.mon`:
 

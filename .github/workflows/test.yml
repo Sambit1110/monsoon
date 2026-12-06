@@ -46,7 +46,7 @@ jobs:
           for f in target/release/monsoon target/release/examples/window_demo; do
             echo "== $f"
             ldd "$f"
-            bad=$(ldd "$f" | awk '{print $1}' | grep -v -E '^(linux-vdso|libc|libm|libgcc_s|libpthread|libdl|/lib.*/ld-linux|ld-linux)' || true)
+            bad=$(ldd "$f" | awk '{print $1}' | grep -v -E '^(linux-vdso\.so|libc\.so|libm\.so|libgcc_s\.so|libpthread\.so|libdl\.so|/lib.*/ld-linux|ld-linux)' || true)
             if [ -n "$bad" ]; then
               echo "Unexpected shared libraries in $f:"
               echo "$bad"
