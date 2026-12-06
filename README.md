@@ -1,6 +1,6 @@
 # Monsoon
 
-Monsoon is a programming language for people writing code for the very first time. Work in progress.
+Monsoon is a programming language for people writing code for the very first time.
 
 ```text
 secret = random 1 to 10
