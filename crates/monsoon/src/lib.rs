@@ -3,6 +3,7 @@ pub mod bytecode;
 pub mod checker;
 pub mod cli;
 pub mod compile;
+pub mod engine;
 pub mod errors;
 pub mod habits;
 pub mod host;
