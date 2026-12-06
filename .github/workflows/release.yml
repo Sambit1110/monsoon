@@ -129,3 +129,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "monsoon --version failed" }
           & $exe run examples/hello.mon
           if ($LASTEXITCODE -ne 0) { throw "monsoon run failed" }
+      - name: Install (Windows, the way the README does it)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = "$env:LOCALAPPDATA\Monsoon\bin\monsoon.exe"
+          Remove-Item -Force $exe
+          if (Test-Path $exe) { throw "could not remove the old monsoon.exe" }
+          $env:MONSOON_VERSION = $env:TAG
+          Get-Content -Raw install.ps1 | Invoke-Expression
+          if (-not (Test-Path $exe)) { throw "monsoon.exe was not installed by the iex path" }
+          & $exe --version
+          if ($LASTEXITCODE -ne 0) { throw "monsoon --version failed" }
+          & $exe run examples/hello.mon
+          if ($LASTEXITCODE -ne 0) { throw "monsoon run failed" }
