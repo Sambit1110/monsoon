@@ -46,14 +46,14 @@ Then run it from the folder where you saved it:
 monsoon run hello.mon
 ```
 
-More programs to try are in the [`examples/`](https://github.com/Sambit1110/monsoon/tree/main/examples) folder on GitHub. Copy one into a file, or clone the repo. To find mistakes in a program without running it:
+More programs to try are in the [`examples/`](https://github.com/Sambit1110/monsoon/tree/main/examples) folder on GitHub. Copy one into a file, or clone the repo. To find mistakes in your `hello.mon` without running it:
 
 ```bash
-monsoon check examples/quiz.mon
+monsoon check hello.mon
 ```
 
-To see the instructions Monsoon turns a program into:
+To see the instructions Monsoon turns your `hello.mon` into:
 
 ```bash
-monsoon bytecode examples/hello.mon
+monsoon bytecode hello.mon
 ```
