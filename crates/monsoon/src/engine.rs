@@ -5,6 +5,8 @@
 //! view pixels, with `x, y` the centre of each item.
 
 use crate::assets::{AssetNames, PictureId, SoundId};
+use crate::moving::{Axis, Box2, edge_delta, keep_inside, sweep_axis};
+use std::collections::HashMap;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Pixels per tile.
@@ -17,6 +19,14 @@ pub const ROWS: f64 = 15.0;
 /// A handle to a shape made in the engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ThingId(pub u32);
+
+/// A handle to a group of things (a legend line's name in a world map).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GroupId(pub u32);
+
+/// How a thing moves by itself. Behaviours arrive in a later step; none exist yet.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Behaviour {}
 
 /// The kinds of shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,11 +137,20 @@ pub struct Thing {
     pub moved_at: Option<f64>,
     /// Facing left (only built-in characters ever change this).
     pub flip: bool,
+    /// The group this thing belongs to, if any.
+    pub group: Option<GroupId>,
+    /// Does this thing block movement?
+    pub solid: bool,
+    /// Is this thing fixed to the screen instead of the world?
+    pub on_screen: bool,
+    /// Tiles per second, for behaviours.
+    pub speed: f64,
+    pub behaviour: Option<Behaviour>,
 }
 
 impl Thing {
     /// Half the width and half the height, in tiles.
-    fn half_extent(&self) -> (f64, f64) {
+    pub fn half_extent(&self) -> (f64, f64) {
         match self.kind {
             ShapeKind::Circle | ShapeKind::Square | ShapeKind::Picture => (self.size / 2.0, self.size / 2.0),
             ShapeKind::Text => {
@@ -146,6 +165,9 @@ impl Thing {
 #[derive(Debug, Clone, PartialEq)]
 pub enum DrawItem {
     Clear(Colour),
+    /// The ground picture, tiled `columns` by `rows`; `x, y` is the top-left corner of world
+    /// tile 1, 1 in view pixels.
+    Ground { picture: PictureId, x: f64, y: f64, columns: u32, rows: u32 },
     Circle { x: f64, y: f64, diameter: f64, colour: Colour },
     Square { x: f64, y: f64, side: f64, colour: Colour },
     Text { x: f64, y: f64, height: f64, colour: Colour, text: String },
@@ -173,9 +195,29 @@ const BOB_PIXELS: f64 = 2.0;
 /// The most `play sound` commands that go out in one frame.
 pub const MAX_SOUNDS: usize = 8;
 
+/// One group of things: a name, the look and solidity a new member gets, and its members.
+struct Group {
+    name: String,
+    picture: Option<PictureId>,
+    solid: bool,
+    single: bool,
+    members: Vec<ThingId>,
+}
+
+/// The tile cells (inclusive) that a solid thing's box covers.
+type Cells = (i32, i32, i32, i32);
+
 /// The shapes and the background.
 pub struct Engine {
     things: Vec<Thing>,
+    groups: Vec<Group>,
+    /// The size of the world in tiles, if the program has a map.
+    world: Option<(u32, u32)>,
+    ground: Option<PictureId>,
+    /// The solid things, by the tile cells they cover.
+    grid: HashMap<(i32, i32), Vec<ThingId>>,
+    /// The cells each thing is in the grid under (parallel to `things`).
+    cells: Vec<Option<Cells>>,
     background: Colour,
     names: AssetNames,
     /// The animation clock, in seconds of game time.
@@ -197,7 +239,16 @@ impl Engine {
 
     /// An empty game that knows these picture and sound names.
     pub fn with_names(names: AssetNames) -> Engine {
-        Engine { things: Vec::new(), background: Colour::Black, names, clock: 0.0, sounds: Vec::new() }
+        Engine {
+            things: Vec::new(),
+            groups: Vec::new(),
+            world: None,
+            ground: None,
+            grid: HashMap::new(),
+            cells: Vec::new(),
+            background: Colour::Black, names, clock: 0.0,
+            sounds: Vec::new(),
+        }
     }
 
     /// The picture and sound names this game knows.
@@ -214,7 +265,7 @@ impl Engine {
 
     /// Adds a shape and returns its id.
     pub fn make(&mut self, kind: ShapeKind, colour: Colour, size: f64, x: f64, y: f64, text: String) -> ThingId {
-        self.things.push(Thing {
+        let mut thing = Thing {
             kind,
             colour,
             x,
@@ -225,8 +276,190 @@ impl Engine {
             picture: None,
             moved_at: None,
             flip: false,
-        });
+            group: None,
+            solid: false,
+            on_screen: false,
+            speed: 3.0,
+            behaviour: None,
+        };
+        // Placed exactly, then kept inside the world's edges (made is not moved).
+        let (hw, hh) = thing.half_extent();
+        (thing.x, thing.y) = keep_inside(Box2 { x, y, hw, hh }, self.world_size());
+        self.things.push(thing);
+        self.cells.push(None);
         ThingId((self.things.len() - 1) as u32)
+    }
+
+    /// Sets the size of the world, in tiles.
+    pub fn set_world(&mut self, width: u32, height: u32) {
+        self.world = Some((width, height));
+    }
+
+    /// The world's width and height in tiles (the screen's, when the program has no map).
+    pub fn world_size(&self) -> (f64, f64) {
+        match self.world {
+            Some((w, h)) => (w as f64, h as f64),
+            None => (COLUMNS, ROWS),
+        }
+    }
+
+    /// Makes a group. `picture` and `solid` are what a new member looks like.
+    pub fn add_group(&mut self, name: &str, picture: Option<PictureId>, solid: bool, single: bool) -> GroupId {
+        self.groups.push(Group { name: name.to_string(), picture, solid, single, members: Vec::new() });
+        GroupId((self.groups.len() - 1) as u32)
+    }
+
+    /// Adds a thing of size 1 to a group, looking and blocking as the group says.
+    pub fn add_member(&mut self, group: GroupId, x: f64, y: f64) -> ThingId {
+        let (picture, solid) = {
+            let g = &self.groups[group.0 as usize];
+            (g.picture, g.solid)
+        };
+        self.add_tile(group, picture, solid, x, y)
+    }
+
+    /// Adds a thing of size 1 to a group with its own picture and solidity. No picture is a
+    /// white square.
+    pub fn add_tile(&mut self, group: GroupId, picture: Option<PictureId>, solid: bool, x: f64, y: f64) -> ThingId {
+        let id = match picture {
+            Some(p) => self.make_picture(p, 1.0, x, y),
+            None => self.make(ShapeKind::Square, Colour::White, 1.0, x, y, String::new()),
+        };
+        let t = self.thing_mut(id);
+        t.group = Some(group);
+        t.solid = solid;
+        self.groups[group.0 as usize].members.push(id);
+        self.reindex(id);
+        id
+    }
+
+    /// The things of a group that are not removed, in the order made.
+    pub fn members(&self, group: GroupId) -> Vec<ThingId> {
+        self.groups[group.0 as usize].members.iter().copied().filter(|&m| !self.thing(m).removed).collect()
+    }
+
+    pub fn group_name(&self, group: GroupId) -> &str {
+        &self.groups[group.0 as usize].name
+    }
+
+    /// Does the group have exactly one thing in the map?
+    pub fn group_single(&self, group: GroupId) -> bool {
+        self.groups[group.0 as usize].single
+    }
+
+    /// How many groups there are.
+    pub fn group_count(&self) -> usize {
+        self.groups.len()
+    }
+
+    /// Sets the picture drawn tiled under the whole world.
+    pub fn set_ground(&mut self, picture: Option<PictureId>) {
+        self.ground = picture;
+    }
+
+    /// The solid-thing grid cell that holds a coordinate.
+    fn cell(&self, v: f64) -> i32 {
+        let (w, h) = self.world_size();
+        (v + 0.5).floor().clamp(-1.0, w.max(h) + 2.0) as i32
+    }
+
+    /// The cells a thing's box covers, if it is in the grid at all.
+    fn cells_of(&self, id: ThingId) -> Option<Cells> {
+        let t = self.thing(id);
+        if !t.solid || t.removed || t.on_screen {
+            return None;
+        }
+        let (w, h) = t.half_extent();
+        Some((self.cell(t.x - w), self.cell(t.x + w), self.cell(t.y - h), self.cell(t.y + h)))
+    }
+
+    /// Brings the solid-thing grid up to date after a thing was made, moved, resized or removed.
+    pub fn reindex(&mut self, id: ThingId) {
+        let new = self.cells_of(id);
+        let old = self.cells[id.0 as usize];
+        if new == old {
+            return;
+        }
+        if let Some((x0, x1, y0, y1)) = old {
+            for cx in x0..=x1 {
+                for cy in y0..=y1 {
+                    if let Some(v) = self.grid.get_mut(&(cx, cy)) {
+                        v.retain(|&t| t != id);
+                        if v.is_empty() {
+                            self.grid.remove(&(cx, cy));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((x0, x1, y0, y1)) = new {
+            for cx in x0..=x1 {
+                for cy in y0..=y1 {
+                    self.grid.entry((cx, cy)).or_default().push(id);
+                }
+            }
+        }
+        self.cells[id.0 as usize] = new;
+    }
+
+    /// The boxes of the solid things in a region (tiles), apart from `except`.
+    fn solids_in(&self, lo: (f64, f64), hi: (f64, f64), except: ThingId) -> Vec<Box2> {
+        let mut ids: Vec<ThingId> = Vec::new();
+        for cx in self.cell(lo.0)..=self.cell(hi.0) {
+            for cy in self.cell(lo.1)..=self.cell(hi.1) {
+                if let Some(v) = self.grid.get(&(cx, cy)) {
+                    ids.extend(v.iter().copied().filter(|&t| t != except));
+                }
+            }
+        }
+        ids.sort_by_key(|t| t.0);
+        ids.dedup();
+        ids.into_iter().map(|t| self.box_of(t)).collect()
+    }
+
+    fn box_of(&self, id: ThingId) -> Box2 {
+        let t = self.thing(id);
+        let (hw, hh) = t.half_extent();
+        Box2 { x: t.x, y: t.y, hw, hh }
+    }
+
+    /// Moves a thing by `dx` then `dy`, each stopping flush against the world's edges and the
+    /// first solid thing in the way. A thing fixed to the screen just moves.
+    pub fn move_by(&mut self, id: ThingId, dx: f64, dy: f64) {
+        if self.thing(id).on_screen {
+            let t = self.thing(id);
+            let (x, y) = (t.x + dx, t.y + dy);
+            self.set_position(id, x, y);
+            return;
+        }
+        let world = self.world_size();
+        for (axis, delta) in [(Axis::X, dx), (Axis::Y, dy)] {
+            let b = self.box_of(id);
+            let reach = edge_delta(b, delta, axis, world);
+            let (lo, hi) = match axis {
+                Axis::X => ((b.x - b.hw + reach.min(0.0), b.y - b.hh), (b.x + b.hw + reach.max(0.0), b.y + b.hh)),
+                Axis::Y => ((b.x - b.hw, b.y - b.hh + reach.min(0.0)), (b.x + b.hw, b.y + b.hh + reach.max(0.0))),
+            };
+            let solids = if self.thing(id).removed { Vec::new() } else { self.solids_in(lo, hi, id) };
+            let allowed = sweep_axis(b, delta, axis, &solids, world);
+            let t = self.thing(id);
+            let (x, y) = match axis {
+                Axis::X => (t.x + allowed, t.y),
+                Axis::Y => (t.x, t.y + allowed),
+            };
+            self.set_position(id, x, y);
+        }
+    }
+
+    /// Places a thing exactly there, then keeps it inside the world's edges.
+    pub fn jump(&mut self, id: ThingId, x: f64, y: f64) {
+        if self.thing(id).on_screen {
+            self.set_position(id, x, y);
+            return;
+        }
+        let (hw, hh) = self.thing(id).half_extent();
+        let (x, y) = keep_inside(Box2 { x, y, hw, hh }, self.world_size());
+        self.set_position(id, x, y);
     }
 
     /// Adds a picture (in a `size` by `size` box) and returns its id.
@@ -259,6 +492,7 @@ impl Engine {
         t.x = x;
         t.y = y;
         t.moved_at = Some(clock);
+        self.reindex(id);
     }
 
     /// Queues a sound command for the end of this frame.
@@ -301,6 +535,7 @@ impl Engine {
     /// Takes a shape off the screen for good.
     pub fn remove(&mut self, id: ThingId) {
         self.thing_mut(id).removed = true;
+        self.reindex(id);
     }
 
     /// Sets the background colour.
@@ -330,14 +565,15 @@ impl Engine {
         }
     }
 
-    /// Has the shape reached any side of the screen (or gone past it)?
+    /// Has the shape reached any side of the world (or gone past it)?
     pub fn touching_edge(&self, a: ThingId) -> bool {
         let t = self.thing(a);
-        if t.removed {
+        if t.removed || t.on_screen {
             return false;
         }
         let (w, h) = t.half_extent();
-        t.x - w <= 0.5 || t.x + w >= COLUMNS + 0.5 || t.y - h <= 0.5 || t.y + h >= ROWS + 0.5
+        let (width, height) = self.world_size();
+        t.x - w <= 0.5 || t.x + w >= width + 0.5 || t.y - h <= 0.5 || t.y + h >= height + 0.5
     }
 
     /// The last-made shape under a point in view pixels, if any.
@@ -351,38 +587,55 @@ impl Engine {
             .map(|(i, _)| ThingId(i as u32))
     }
 
-    /// What to draw: `Clear` first, then the shapes in the order made.
+    /// What to draw: `Clear`, the ground, the solid things, the other world things, then the things
+    /// fixed to the screen, each in the order made. Things off the view (by more than a tile) are left out.
     pub fn draw_list(&self) -> Vec<DrawItem> {
         let mut items = vec![DrawItem::Clear(self.background)];
-        for t in self.things.iter().filter(|t| !t.removed) {
-            let (x, y) = ((t.x - 0.5) * TILE, (t.y - 0.5) * TILE);
-            let colour = t.colour;
-            if let Some(picture) = t.picture {
-                let animated = self.animated(Some(picture));
-                let moving = animated && t.moved_at.is_some_and(|at| self.clock - at < MOVING_FOR);
-                let bob = moving && (self.clock / BOB_SLOT).floor() % 2.0 == 1.0;
-                items.push(DrawItem::Picture {
-                    x,
-                    y: if bob { y - BOB_PIXELS } else { y },
-                    side: t.size * TILE,
-                    picture,
-                    flip: animated && t.flip,
-                });
-                continue;
+        if let Some(picture) = self.ground {
+            let (w, h) = self.world_size();
+            items.push(DrawItem::Ground { picture, x: 0.0, y: 0.0, columns: w as u32, rows: h as u32 });
+        }
+        let live = |t: &&Thing| !t.removed;
+        let passes: [&dyn Fn(&Thing) -> bool; 3] =
+            [&|t| !t.on_screen && t.solid, &|t| !t.on_screen && !t.solid, &|t| t.on_screen];
+        for pass in passes {
+            for t in self.things.iter().filter(live).filter(|t| pass(t)) {
+                if !self.in_view(t) {
+                    continue;
+                }
+                self.draw_thing(t, &mut items);
             }
-            items.push(match t.kind {
-                ShapeKind::Circle => DrawItem::Circle { x, y, diameter: t.size * TILE, colour },
-                ShapeKind::Square | ShapeKind::Picture => DrawItem::Square { x, y, side: t.size * TILE, colour },
-                ShapeKind::Text => DrawItem::Text {
-                    x,
-                    y,
-                    height: 0.6 * t.size * TILE,
-                    colour,
-                    text: t.text.clone(),
-                },
-            });
         }
         items
+    }
+
+    /// Does a thing's box overlap the view, widened by a tile on every side?
+    fn in_view(&self, t: &Thing) -> bool {
+        let (w, h) = t.half_extent();
+        t.x + w > 0.5 - 1.0 && t.x - w < COLUMNS + 0.5 + 1.0 && t.y + h > 0.5 - 1.0 && t.y - h < ROWS + 0.5 + 1.0
+    }
+
+    fn draw_thing(&self, t: &Thing, items: &mut Vec<DrawItem>) {
+        let (x, y) = ((t.x - 0.5) * TILE, (t.y - 0.5) * TILE);
+        let colour = t.colour;
+        if let Some(picture) = t.picture {
+            let animated = self.animated(Some(picture));
+            let moving = animated && t.moved_at.is_some_and(|at| self.clock - at < MOVING_FOR);
+            let bob = moving && (self.clock / BOB_SLOT).floor() % 2.0 == 1.0;
+            items.push(DrawItem::Picture {
+                x,
+                y: if bob { y - BOB_PIXELS } else { y },
+                side: t.size * TILE,
+                picture,
+                flip: animated && t.flip,
+            });
+            return;
+        }
+        items.push(match t.kind {
+            ShapeKind::Circle => DrawItem::Circle { x, y, diameter: t.size * TILE, colour },
+            ShapeKind::Square | ShapeKind::Picture => DrawItem::Square { x, y, side: t.size * TILE, colour },
+            ShapeKind::Text => DrawItem::Text { x, y, height: 0.6 * t.size * TILE, colour, text: t.text.clone() },
+        });
     }
 }
 

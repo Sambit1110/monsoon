@@ -3,10 +3,10 @@
 //! It never reads the clock, files or the terminal. Time comes only from each frame's
 //! `dt`, and randomness only from the boxed `random`.
 
-use crate::assets::AssetNames;
+use crate::assets::{AssetNames, PictureId};
 use crate::ast::Key;
-use crate::bytecode::{Other, Program, Trigger};
-use crate::engine::{DrawItem, Engine, SoundCmd};
+use crate::bytecode::{Other, Program, Trigger, World};
+use crate::engine::{DrawItem, Engine, GroupId, SoundCmd};
 use crate::errors::{MonsoonError, format_error};
 use crate::host::Host;
 use crate::value::Value;
@@ -156,10 +156,15 @@ impl<'p> Game<'p> {
 
     /// A game that knows these picture and sound names (the built-ins plus the program's own files).
     pub fn with_names(program: &'p Program, names: AssetNames, random: Box<dyn FnMut() -> f64>) -> Game<'p> {
+        let mut vm = Vm::new(program);
+        let mut engine = Engine::with_names(names);
+        if let Some(world) = &program.world {
+            build_world(world, &mut engine, &mut vm);
+        }
         Game {
             program,
-            vm: Vm::new(program),
-            engine: Engine::with_names(names),
+            vm,
+            engine,
             random,
             clock: 0.0,
             runs: vec![Run { id: 0, event: None, wake: 0.0 }],
@@ -173,6 +178,11 @@ impl<'p> Game<'p> {
             log: Vec::new(),
             frozen: None,
         }
+    }
+
+    /// The engine, to look at the things in the game.
+    pub fn engine(&self) -> &Engine {
+        &self.engine
     }
 
     /// How many printed lines are still remembered for the screen (at most 3).
@@ -388,4 +398,41 @@ impl<'p> Game<'p> {
         }
         draw
     }
+}
+
+/// Builds the map's world in the engine: one group for each distinct slot, one thing for each
+/// tile (with its own legend line's picture and solidity), and grass as the ground.
+fn build_world(world: &World, engine: &mut Engine, vm: &mut Vm) {
+    engine.set_world(world.width, world.height);
+    // The engine group of each legend line.
+    let mut ids: Vec<GroupId> = Vec::new();
+    let mut slots: Vec<(u32, GroupId)> = Vec::new();
+    for info in &world.groups {
+        if let Some((_, id)) = slots.iter().find(|(s, _)| *s == info.slot) {
+            ids.push(*id);
+            continue;
+        }
+        let tiles = world
+            .tiles
+            .iter()
+            .filter(|t| world.groups.get(t.group as usize).is_some_and(|g| g.slot == info.slot))
+            .count();
+        let id = engine.add_group(&info.name, picture_of(engine, &info.picture), info.solid, tiles == 1);
+        vm.set_global(info.slot, Value::Text(info.name.as_str().into()));
+        slots.push((info.slot, id));
+        ids.push(id);
+            }
+    for tile in &world.tiles {
+        let (Some(info), Some(&group)) = (world.groups.get(tile.group as usize), ids.get(tile.group as usize)) else {
+            continue;
+        };
+        let picture = picture_of(engine, &info.picture);
+        engine.add_tile(group, picture, info.solid, tile.x as f64, tile.y as f64);
+    }
+    let grass = engine.names().picture("grass");
+    engine.set_ground(grass);
+}
+
+fn picture_of(engine: &Engine, name: &str) -> Option<PictureId> {
+    engine.names().picture(name)
 }

@@ -109,6 +109,30 @@ fn draw_picture(texture: &Texture2D, cx: f32, cy: f32, side: f32, flip: bool) {
     );
 }
 
+/// Draws the ground picture tiled `columns` by `rows`, from the corner at `(x, y)` view pixels.
+/// Only the tiles that fall in the view are drawn.
+fn draw_ground(texture: &Texture2D, lb: &Letterbox, x: f32, y: f32, columns: u32, rows: u32) {
+    let s = lb.scale;
+    let tile = TILE as f32;
+    let first = |origin: f32| ((-origin / tile).floor().max(0.0)) as u32;
+    let last = |origin: f32, view: f32, count: u32| (((view - origin) / tile).ceil().max(0.0) as u32).min(count);
+    for r in first(y)..last(y, VIEW_H, rows) {
+        for c in first(x)..last(x, VIEW_W, columns) {
+            let left = (lb.left + (x + c as f32 * tile) * s).round();
+            let top = (lb.top + (y + r as f32 * tile) * s).round();
+            let right = (lb.left + (x + (c + 1) as f32 * tile) * s).round();
+            let bottom = (lb.top + (y + (r + 1) as f32 * tile) * s).round();
+            draw_texture_ex(
+                texture,
+                left,
+                top,
+                WHITE,
+                DrawTextureParams { dest_size: Some(vec2(right - left, bottom - top)), ..Default::default() },
+            );
+        }
+    }
+}
+
 /// The sound commands of several game steps, as one frame's worth: at most 8
 /// plays, the same sound at most once, and only the last music command.
 pub fn merge_sounds(steps: &[Vec<SoundCmd>]) -> Vec<SoundCmd> {
@@ -235,6 +259,11 @@ pub fn render(items: &[DrawItem], lb: &Letterbox, textures: &[Texture2D]) {
         match item {
             DrawItem::Clear(c) => {
                 draw_rectangle(lb.left, lb.top, VIEW_W * s, VIEW_H * s, colour(*c));
+            }
+            DrawItem::Ground { picture, x, y, columns, rows } => {
+                if let Some(texture) = textures.get(picture.0 as usize) {
+                    draw_ground(texture, lb, *x as f32, *y as f32, *columns, *rows);
+                }
             }
             DrawItem::Circle { x, y, diameter, colour: c } => {
                 draw_poly(lb.left + *x as f32 * s, lb.top + *y as f32 * s, 64, *diameter as f32 * s / 2.0, 0.0, colour(*c));

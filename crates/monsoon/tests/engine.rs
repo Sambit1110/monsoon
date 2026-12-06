@@ -14,8 +14,12 @@ fn a_default_circle_sits_in_the_middle_of_the_view() {
 #[test]
 fn tile_one_one_is_the_top_left_tile() {
     let mut g = e();
+    g.make(ShapeKind::Square, Colour::Red, 1.0, 1.0, 1.0, String::new());
+    assert_eq!(g.draw_list()[1], DrawItem::Square { x: 16.0, y: 16.0, side: 32.0, colour: Colour::Red });
+    // Changed for worlds: a size 2 square placed at 1, 1 is kept inside the edges, at 1.5, 1.5.
+    let mut g = e();
     g.make(ShapeKind::Square, Colour::Red, 2.0, 1.0, 1.0, String::new());
-    assert_eq!(g.draw_list()[1], DrawItem::Square { x: 16.0, y: 16.0, side: 64.0, colour: Colour::Red });
+    assert_eq!(g.draw_list()[1], DrawItem::Square { x: 32.0, y: 32.0, side: 64.0, colour: Colour::Red });
 }
 #[test]
 fn text_is_drawn_point_six_tiles_tall_per_size() {

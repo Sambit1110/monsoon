@@ -134,7 +134,7 @@ fn bouncing_ball_stays_on_the_screen_and_turns_around() {
             }
         }
     }
-    // The ball turns around at 1 tile from each edge, going a little past it (under 0.13 tile).
+    // The ball stops against each edge of the world (1 tile in, as it is 1 tile across) and turns around there.
     assert!(min_x >= 12.0 && max_x <= 628.0 && min_y >= 12.0 && max_y <= 468.0);
     assert!(min_x < 40.0 && max_x > 600.0, "{min_x} {max_x}");
     assert!(min_y < 40.0 && max_y > 440.0, "{min_y} {max_y}");
@@ -190,4 +190,21 @@ fn coin_collector_scores_and_plays_a_sound() {
         }
     }
     assert!(scored_at.is_some(), "the label never showed \"Coins: 1\"");
+}
+
+#[test]
+fn coin_collector_hero_stops_at_the_left_edge() {
+    let program = load("coin-collector");
+    let mut game = new_game(&program);
+    tick(&mut game, 0.0, &[]);
+    let mut hero_x = f64::MAX;
+    for _ in 0..100 {
+        let out = tick(&mut game, 0.1, &[Key::Left]);
+        not_failed(&out, "coin-collector");
+        if let Some(DrawItem::Picture { x, .. }) = out.draw.iter().find(|d| matches!(d, DrawItem::Picture { .. })) {
+            hero_x = *x;
+        }
+    }
+    // The knight's centre stops at column 1.0, which is 16 pixels in.
+    assert_eq!(hero_x, 16.0);
 }

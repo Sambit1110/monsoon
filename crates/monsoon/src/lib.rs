@@ -9,6 +9,7 @@ pub mod errors;
 pub mod game;
 pub mod habits;
 pub mod host;
+pub mod moving;
 pub mod ops;
 pub mod parser;
 pub mod suggest;

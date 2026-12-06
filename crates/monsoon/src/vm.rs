@@ -154,6 +154,13 @@ impl<'p> Vm<'p> {
         self.globals.get(slot as usize).and_then(|v| v.as_ref())
     }
 
+    /// Puts a value in a global (the engine's groups go in this way).
+    pub fn set_global(&mut self, slot: u32, v: Value) {
+        if let Some(g) = self.globals.get_mut(slot as usize) {
+            *g = Some(v);
+        }
+    }
+
     /// True once a `stop` has run in any task.
     pub fn stopped(&self) -> bool {
         self.stopped
@@ -545,8 +552,14 @@ impl<'p> Vm<'p> {
                 let colour = ops::colour_for(&v, line)?;
                 host.stage().ok_or_else(|| self.bug())?.set_background(colour);
             }
-            // The ground is drawn by the engine, which arrives in the next task.
-            Op::Ground(_) => {}
+            Op::Ground(c) => {
+                let name = match chunk.constants.get(*c as usize) {
+                    Some(Value::Text(t)) => t.to_string(),
+                    _ => return Err(self.bug()),
+                };
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                ops::set_ground(stage, &name, line)?;
+            }
             Op::MakePicture(c) => {
                 let y = self.pop()?;
                 let x = self.pop()?;

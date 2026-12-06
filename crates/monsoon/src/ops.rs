@@ -451,6 +451,13 @@ fn picture_named(stage: &Engine, name: &str, line: usize) -> Res<crate::assets::
     }
 }
 
+/// Sets the ground to a picture, by its name or file.
+pub fn set_ground(stage: &mut Engine, name: &str, line: usize) -> Res<()> {
+    let picture = picture_named(stage, name, line)?;
+    stage.set_ground(Some(picture));
+    Ok(())
+}
+
 /// Makes a picture from its name or file and size, x and y values.
 pub fn make_picture(stage: &mut Engine, name: &str, size: &Value, x: &Value, y: &Value, line: usize) -> Res<Value> {
     let picture = picture_named(stage, name, line)?;
@@ -465,16 +472,16 @@ pub fn move_shape(stage: &mut Engine, thing: &Value, dir: Dir, amount: &Value, l
     let id = shape_of("move", thing, stage, line)?;
     let n = number_for("move", "move ball left 1", amount, line)?;
     let t = stage.thing(id);
-    let (x, y) = match dir {
-        Dir::Left => (t.x - n, t.y),
-        Dir::Right => (t.x + n, t.y),
-        Dir::Up => (t.x, t.y - n),
-        Dir::Down => (t.x, t.y + n),
+    let (dx, dy) = match dir {
+        Dir::Left => (-n, 0.0),
+        Dir::Right => (n, 0.0),
+        Dir::Up => (0.0, -n),
+        Dir::Down => (0.0, n),
     };
-    if !x.is_finite() || !y.is_finite() {
+    if !(t.x + dx).is_finite() || !(t.y + dy).is_finite() {
         return fail(line, TOO_BIG);
     }
-    stage.set_position(id, x, y);
+    stage.move_by(id, dx, dy);
     Ok(())
 }
 
@@ -485,7 +492,7 @@ pub fn move_to(stage: &mut Engine, thing: &Value, x: &Value, y: &Value, line: us
     if !x.is_finite() || !y.is_finite() {
         return fail(line, TOO_BIG);
     }
-    stage.set_position(id, x, y);
+    stage.jump(id, x, y);
     Ok(())
 }
 
@@ -524,14 +531,17 @@ pub fn set_prop(stage: &mut Engine, prop: Prop, thing: &Value, value: &Value, li
         Prop::X => {
             let x = finite_for("x of", "x of ball = 5", value, line)?;
             let y = stage.thing(id).y;
-            stage.set_position(id, x, y);
+            stage.jump(id, x, y);
         }
         Prop::Y => {
             let y = finite_for("y of", "y of ball = 5", value, line)?;
             let x = stage.thing(id).x;
-            stage.set_position(id, x, y);
+            stage.jump(id, x, y);
         }
-        Prop::Size => stage.thing_mut(id).size = size_for(value, line)?,
+        Prop::Size => {
+            stage.thing_mut(id).size = size_for(value, line)?;
+            stage.reindex(id);
+        }
         Prop::Colour => {
             if stage.thing(id).kind == ShapeKind::Picture {
                 return fail(line, NO_COLOUR);
@@ -543,6 +553,7 @@ pub fn set_prop(stage: &mut Engine, prop: Prop, thing: &Value, value: &Value, li
                 return fail(line, TEXT_ONLY);
             }
             stage.thing_mut(id).text = show(value, line)?;
+            stage.reindex(id);
         }
         Prop::Picture => {
             if stage.thing(id).kind != ShapeKind::Picture {
