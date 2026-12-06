@@ -328,15 +328,8 @@ fn p9_a_line_that_stops_too_early() {
 }
 
 #[test]
-fn p10_a_game_word() {
-    assert_eq!(
-        compile_says("forever\n    print 1"),
-        want(
-            1,
-            "`forever` is a game word. Games are coming in a later version of Monsoon.",
-            None
-        )
-    );
+fn p10_a_game_word_now_parses() {
+    assert!(monsoon::parser::parse("forever\n    print 1").is_ok());
 }
 
 #[test]
@@ -870,4 +863,91 @@ fn d13_a_shared_list_that_still_fits_prints_in_full() {
     );
     assert_eq!(result, RunResult::Finished);
     assert_eq!(shown, ["1, 1, 1, 1, 1, 1, 1, 1"]);
+}
+
+// ---- games: parse-time messages ----
+
+#[test]
+fn g1_an_unknown_colour() {
+    assert_eq!(
+        compile_says("ball = circle redd"),
+        want(
+            1,
+            "`redd` isn't a colour Monsoon knows. Colours: red, orange, yellow, green, blue, purple, pink, brown, black, white, grey.",
+            None
+        )
+    );
+}
+
+#[test]
+fn g2_key_names() {
+    assert_eq!(
+        compile_says("when jump key\n    print 1"),
+        want(
+            1,
+            "Keys for `when` are left, right, up, down, space, or one letter, like `when a key`.",
+            None
+        )
+    );
+}
+
+#[test]
+fn g3_when_shape() {
+    assert_eq!(
+        compile_says("when ball does stuff\n    print 1"),
+        want(
+            1,
+            "A `when` line looks like `when left key`, `when ball touches edge`, `when ball touches player` or `when ball is clicked`.",
+            None
+        )
+    );
+}
+
+#[test]
+fn g4_every_needs_a_plain_number() {
+    assert_eq!(
+        compile_says("every n seconds\n    print 1"),
+        want(
+            1,
+            "`every` needs a plain number of seconds, like `every 2 seconds`.",
+            None
+        )
+    );
+}
+
+#[test]
+fn g5_every_needs_a_positive_number() {
+    for src in [
+        "every 0 seconds\n    print 1",
+        "every -2 seconds\n    print 1",
+    ] {
+        assert_eq!(
+            compile_says(src),
+            want(1, "`every` needs a number of seconds more than 0.", None)
+        );
+    }
+}
+
+#[test]
+fn g6_hide_is_not_yet() {
+    assert_eq!(
+        compile_says("ball = circle\nhide ball"),
+        want(
+            2,
+            "`hide` isn't part of Monsoon games yet. To take a shape off the screen, use `remove` with its name, like `remove ball`.",
+            None
+        )
+    );
+}
+
+#[test]
+fn g7_events_cannot_be_nested() {
+    assert_eq!(
+        compile_says("if yes\n    forever\n        print 1"),
+        want(
+            2,
+            "A `when`, `every` or `forever` block must start at the left edge, not inside another block.",
+            None
+        )
+    );
 }

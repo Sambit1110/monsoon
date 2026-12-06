@@ -42,3 +42,14 @@ pub const OUR_BUG: &str =
 pub const TOO_BIG: &str = "This number got too big for Monsoon to work with.";
 pub const TEXT_TOO_LONG: &str = "This text got too long for Monsoon to work with.";
 pub const LIST_TOO_BIG: &str = "This list got too big for Monsoon to work with.";
+
+// Game messages found while reading the program.
+pub const COLOUR_UNKNOWN: &str = "`{word}` isn't a colour Monsoon knows. Colours: red, orange, yellow, green, blue, purple, pink, brown, black, white, grey.";
+pub const KEY_NAMES: &str =
+    "Keys for `when` are left, right, up, down, space, or one letter, like `when a key`.";
+pub const WHEN_SHAPE: &str = "A `when` line looks like `when left key`, `when ball touches edge`, `when ball touches player` or `when ball is clicked`.";
+pub const EVERY_NUMBER: &str = "`every` needs a plain number of seconds, like `every 2 seconds`.";
+pub const EVERY_POSITIVE: &str = "`every` needs a number of seconds more than 0.";
+pub const HIDE_NOT_YET: &str = "`hide` isn't part of Monsoon games yet. To take a shape off the screen, use `remove` with its name, like `remove ball`.";
+pub const EVENT_NESTED: &str =
+    "A `when`, `every` or `forever` block must start at the left edge, not inside another block.";

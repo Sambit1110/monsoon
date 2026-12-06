@@ -429,15 +429,9 @@ fn p9_not_understood() {
 }
 
 #[test]
-fn p10_game_words() {
-    assert_eq!(
-        err("ball = circle red"),
-        e(
-            1,
-            "`circle` is a game word. Games are coming in a later version of Monsoon.",
-            None
-        )
-    );
+fn p10_game_words_now_parse() {
+    assert!(parse("ball = circle red").is_ok());
+    assert!(parse("forever\n    print 1").is_ok());
 }
 
 #[test]
@@ -546,4 +540,237 @@ fn brackets_around_chains_add_up() {
         err_of(parse(&format!("print {s}"))).1,
         "This line is too long and complicated for Monsoon. Split it into smaller steps."
     );
+}
+
+// ---- games ----
+
+fn n(v: f64) -> Expr {
+    Expr {
+        line: 1,
+        kind: ExprKind::Num(v),
+    }
+}
+
+fn nm(s: &str) -> Expr {
+    Expr {
+        line: 1,
+        kind: ExprKind::Name(s.to_string()),
+    }
+}
+
+fn tx(s: &str) -> Expr {
+    Expr {
+        line: 1,
+        kind: ExprKind::Text(s.to_string()),
+    }
+}
+
+fn ex(kind: ExprKind) -> Expr {
+    Expr { line: 1, kind }
+}
+
+fn bx(e: Expr) -> Box<Expr> {
+    Box::new(e)
+}
+
+#[test]
+fn a_shape_takes_its_options_in_any_order() {
+    let want = ExprKind::Shape {
+        shape: monsoon::engine::ShapeKind::Square,
+        colour: Some("green".to_string()),
+        size: Some(bx(n(2.0))),
+        at: Some((bx(n(3.0)), bx(ex(ExprKind::Neg(bx(n(4.0))))))),
+        text: None,
+    };
+    assert_eq!(value_of("ball = square green at 3, -4 size 2").kind, want);
+    assert_eq!(value_of("ball = square size 2 at 3, -4 green").kind, want);
+    assert_eq!(
+        value_of("ball = circle").kind,
+        ExprKind::Shape {
+            shape: monsoon::engine::ShapeKind::Circle,
+            colour: None,
+            size: None,
+            at: None,
+            text: None
+        }
+    );
+}
+
+#[test]
+fn text_shapes_put_their_words_first() {
+    let words = ex(ExprKind::Binary {
+        op: BinOp::Add,
+        left: bx(tx("Score: ")),
+        right: bx(nm("score")),
+    });
+    assert_eq!(
+        value_of("label = text \"Score: \" + score at 1, 1").kind,
+        ExprKind::Shape {
+            shape: monsoon::engine::ShapeKind::Text,
+            colour: None,
+            size: None,
+            at: Some((bx(n(1.0)), bx(n(1.0)))),
+            text: Some(bx(words)),
+        }
+    );
+}
+
+#[test]
+fn properties_read_and_set() {
+    let read = ex(ExprKind::Prop {
+        prop: Prop::X,
+        thing: bx(nm("ball")),
+    });
+    assert_eq!(
+        first("x of ball = x of ball + 1").kind,
+        StmtKind::SetProp {
+            prop: Prop::X,
+            thing: nm("ball"),
+            value: ex(ExprKind::Binary {
+                op: BinOp::Add,
+                left: bx(read),
+                right: bx(n(1.0)),
+            }),
+        }
+    );
+    assert_eq!(
+        first("colour of ball = red").kind,
+        StmtKind::SetProp {
+            prop: Prop::Colour,
+            thing: nm("ball"),
+            value: tx("red"),
+        }
+    );
+    assert!(matches!(
+        first("size of a = 2").kind,
+        StmtKind::SetProp {
+            prop: Prop::Size,
+            ..
+        }
+    ));
+    assert!(matches!(
+        first("text of a = \"hi\"").kind,
+        StmtKind::SetProp {
+            prop: Prop::Text,
+            ..
+        }
+    ));
+    assert_eq!(
+        first("x = 5").kind,
+        StmtKind::Assign {
+            name: "x".to_string(),
+            value: n(5.0)
+        }
+    );
+    assert_eq!(
+        value_of("print colour").kind,
+        ExprKind::Name("colour".to_string())
+    );
+}
+
+#[test]
+fn a_name_x_still_works_as_an_item_number() {
+    assert_eq!(
+        value_of("print item x of list").kind,
+        ExprKind::Item {
+            index: bx(nm("x")),
+            list: bx(ex(ExprKind::ListLit(vec![]))),
+        }
+    );
+}
+
+#[test]
+fn move_left_and_move_to() {
+    assert_eq!(
+        first("move ball left 2").kind,
+        StmtKind::Move {
+            thing: nm("ball"),
+            dir: Dir::Left,
+            amount: n(2.0)
+        }
+    );
+    assert!(matches!(
+        first("move ball down 1").kind,
+        StmtKind::Move { dir: Dir::Down, .. }
+    ));
+    assert_eq!(
+        first("move ball to 3, 4").kind,
+        StmtKind::MoveTo {
+            thing: nm("ball"),
+            x: n(3.0),
+            y: n(4.0)
+        }
+    );
+}
+
+#[test]
+fn remove_without_from_removes_a_shape() {
+    assert_eq!(first("remove star").kind, StmtKind::RemoveThing(nm("star")));
+    assert_eq!(
+        first("remove 3 from scores").kind,
+        StmtKind::ListRemove {
+            value: n(3.0),
+            list: nm("scores")
+        }
+    );
+}
+
+#[test]
+fn event_blocks_parse() {
+    let trigger = |src: &str| match first(src).kind {
+        StmtKind::Event { trigger, body } => (trigger, body.len()),
+        other => panic!("not an event: {other:?}"),
+    };
+    assert_eq!(
+        trigger("when left key\n    move p left 1"),
+        (EventTrigger::Key(Key::Left), 1)
+    );
+    assert_eq!(
+        trigger("when q key\n    print 1").0,
+        EventTrigger::Key(Key::Letter('q'))
+    );
+    assert_eq!(
+        trigger("when space key\n    print 1").0,
+        EventTrigger::Key(Key::Space)
+    );
+    assert_eq!(
+        trigger("when star touches edge\n    print 1").0,
+        EventTrigger::Touches {
+            thing: "star".to_string(),
+            other: EventOther::Edge
+        }
+    );
+    assert_eq!(
+        trigger("when star touches player\n    print 1").0,
+        EventTrigger::Touches {
+            thing: "star".to_string(),
+            other: EventOther::Thing("player".to_string())
+        }
+    );
+    assert_eq!(
+        trigger("when ball is clicked\n    print 1").0,
+        EventTrigger::Clicked("ball".to_string())
+    );
+    assert_eq!(
+        trigger("every 2 seconds\n    print 1").0,
+        EventTrigger::Every(2.0)
+    );
+    assert_eq!(
+        trigger("every 1 second\n    print 1").0,
+        EventTrigger::Every(1.0)
+    );
+    assert_eq!(
+        trigger("every 0.5 seconds\n    print 1").0,
+        EventTrigger::Every(0.5)
+    );
+    assert_eq!(trigger("forever\n    print 1"), (EventTrigger::Forever, 1));
+}
+
+#[test]
+fn colour_words_are_text_values() {
+    assert_eq!(
+        first("background blue").kind,
+        StmtKind::Background(tx("blue"))
+    );
+    assert_eq!(value_of("c = red").kind, ExprKind::Text("red".to_string()));
 }

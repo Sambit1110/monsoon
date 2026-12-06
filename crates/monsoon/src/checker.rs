@@ -1,7 +1,7 @@
 //! Finds mistakes a student can fix before running the program.
 
 use crate::ast::{Expr, ExprKind, Program, Stmt, StmtKind};
-use crate::errors::MonsoonError;
+use crate::errors::{MonsoonError, OUR_BUG};
 use crate::suggest::closest_word;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -19,12 +19,29 @@ pub struct CheckedProgram {
     pub globals: Vec<String>,
 }
 
-// Words a suggestion may offer, by where the mistake is. Game words and colours are left out until they can be used.
+// Words a suggestion may offer, by where the mistake is.
 const STATEMENT_WORDS: &[&str] = &[
-    "print", "ask", "if", "else", "repeat", "for", "add", "remove", "give", "stop", "wait", "to",
+    "print",
+    "ask",
+    "if",
+    "else",
+    "repeat",
+    "for",
+    "add",
+    "remove",
+    "give",
+    "stop",
+    "wait",
+    "to",
+    "move",
+    "background",
+    "when",
+    "every",
+    "forever",
 ];
 const VALUE_WORDS: &[&str] = &[
-    "ask", "not", "list", "item", "length", "random", "round", "yes", "no",
+    "ask", "not", "list", "item", "length", "random", "round", "yes", "no", "circle", "square",
+    "text",
 ];
 // Words other languages use to put text on the screen.
 const PRINT_FAMILY: &[&str] = &["show", "say", "echo", "puts", "display"];
@@ -249,6 +266,13 @@ impl Checker {
                 self.expr(v, scope)?;
             }
             StmtKind::Stop => {}
+            // Task 5 checks the game statements.
+            StmtKind::Move { .. }
+            | StmtKind::MoveTo { .. }
+            | StmtKind::SetProp { .. }
+            | StmtKind::Background(_)
+            | StmtKind::RemoveThing(_)
+            | StmtKind::Event { .. } => return Err(MonsoonError::new(line, OUR_BUG)),
         }
         Ok(())
     }
@@ -389,6 +413,10 @@ impl Checker {
             }
             ExprKind::CallExpr { name, args } => {
                 self.call(name, args, line, scope, false, Place::Value)?;
+            }
+            // Task 5 checks the game values.
+            ExprKind::Shape { .. } | ExprKind::Prop { .. } => {
+                return Err(MonsoonError::new(line, OUR_BUG));
             }
         }
         Ok(())

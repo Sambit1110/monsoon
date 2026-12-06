@@ -403,6 +403,13 @@ impl<'a> Compiler<'a> {
                 self.expr(e);
                 self.emit(Op::Wait, line);
             }
+            // Task 5 compiles the game statements.
+            StmtKind::Move { .. }
+            | StmtKind::MoveTo { .. }
+            | StmtKind::SetProp { .. }
+            | StmtKind::Background(_)
+            | StmtKind::RemoveThing(_)
+            | StmtKind::Event { .. } => self.failed = true,
         }
     }
 
@@ -519,6 +526,8 @@ impl<'a> Compiler<'a> {
                 let w = self.word_index(name);
                 self.emit(Op::CallForValue(w, args.len() as u32), line);
             }
+            // Task 5 compiles the game values.
+            ExprKind::Shape { .. } | ExprKind::Prop { .. } => self.failed = true,
         }
     }
 }

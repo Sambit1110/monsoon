@@ -1,10 +1,14 @@
 //! Turn Monsoon source into a syntax tree. Hand-written recursive descent.
 
 use crate::ast::*;
-use crate::errors::{MonsoonError, TOO_BIG};
+use crate::engine::ShapeKind;
+use crate::errors::{
+    COLOUR_UNKNOWN, EVENT_NESTED, EVERY_NUMBER, EVERY_POSITIVE, HIDE_NOT_YET, KEY_NAMES,
+    MonsoonError, TOO_BIG, WHEN_SHAPE,
+};
 use crate::habits::{else_line, is_other_else_word};
 use crate::tokenizer::tokenize;
-use crate::tokens::{GAME_WORDS, Token, TokenKind};
+use crate::tokens::{COLOURS, Token, TokenKind};
 
 /// How many brackets may be open at once on a line (D4).
 const MAX_BRACKETS: usize = 100;
@@ -35,6 +39,7 @@ pub fn parse(source: &str) -> Result<Program, MonsoonError> {
         pos: 0,
         brackets: 0,
         expr_depth: 0,
+        in_item_index: false,
     };
     parser.program()
 }
@@ -47,6 +52,8 @@ struct Parser<'a> {
     brackets: usize,
     /// Tree levels being built right now.
     expr_depth: usize,
+    /// Reading the number in `item N of list`, where `x of` is the end of the number.
+    in_item_index: bool,
 }
 
 fn bx(e: Expr) -> Box<Expr> {
@@ -126,7 +133,6 @@ impl Parser<'_> {
                 t.line,
                 "This line is indented, but the line above doesn't start a block. Remove the spaces at the start.",
             ),
-            TokenKind::Word if GAME_WORDS.contains(&t.value.as_str()) => self.game_word(t),
             _ => {
                 let shown = if t.kind == TokenKind::Text {
                     format!("\"{}\"", t.value)
@@ -140,16 +146,6 @@ impl Parser<'_> {
 
     fn not_understood(&self) -> MonsoonError {
         self.not_understood_at(self.index(0))
-    }
-
-    fn game_word(&self, t: &Token) -> MonsoonError {
-        MonsoonError::new(
-            t.line,
-            format!(
-                "`{}` is a game word. Games are coming in a later version of Monsoon.",
-                t.value
-            ),
-        )
     }
 
     fn keyword_as_name(&self, t: &Token) -> MonsoonError {
@@ -168,10 +164,7 @@ impl Parser<'_> {
         if t.kind == TokenKind::Name {
             return Ok(self.next().value);
         }
-        if t.kind == TokenKind::Word
-            && !GAME_WORDS.contains(&t.value.as_str())
-            && !["from", "in", "with"].contains(&t.value.as_str())
-        {
+        if t.kind == TokenKind::Word && !["from", "in", "with"].contains(&t.value.as_str()) {
             return Err(self.keyword_as_name(t));
         }
         Err(on_missing(self))
@@ -252,14 +245,17 @@ impl Parser<'_> {
         if t.kind == TokenKind::Word && self.is_symbol_at("=", 1) {
             return Err(self.keyword_as_name(&t));
         }
+        if let Some(prop) = self.prop_at(0)
+            && self.peek_at(1).kind == TokenKind::Word
+            && self.peek_at(1).value == "of"
+        {
+            return self.set_prop(prop);
+        }
         if t.kind == TokenKind::Name {
             return self.name_statement();
         }
         if t.kind != TokenKind::Word {
             return Err(self.not_understood_at(self.index(0)));
-        }
-        if GAME_WORDS.contains(&t.value.as_str()) {
-            return Err(self.game_word(&t));
         }
 
         let kind = match t.value.as_str() {
@@ -294,13 +290,36 @@ impl Parser<'_> {
             "remove" => {
                 self.next();
                 let value = self.expr()?;
-                if !self.eat_word("from") {
-                    return Err(self.not_understood());
+                if self.eat_word("from") {
+                    StmtKind::ListRemove {
+                        value,
+                        list: self.expr()?,
+                    }
+                } else {
+                    StmtKind::RemoveThing(value)
                 }
-                StmtKind::ListRemove {
-                    value,
-                    list: self.expr()?,
+            }
+            "move" => self.move_statement()?,
+            "background" => {
+                self.next();
+                StmtKind::Background(self.expr()?)
+            }
+            "hide" => return Err(MonsoonError::new(line, HIDE_NOT_YET)),
+            "when" => return self.when(depth),
+            "every" => return self.every(depth),
+            "forever" => {
+                self.next();
+                if depth > 0 {
+                    return Err(MonsoonError::new(line, EVENT_NESTED));
                 }
+                let body = self.block("forever", depth, line)?;
+                return Ok(Stmt {
+                    line,
+                    kind: StmtKind::Event {
+                        trigger: EventTrigger::Forever,
+                        body,
+                    },
+                });
             }
             "to" => return self.define(depth),
             "give" => {
@@ -326,6 +345,166 @@ impl Parser<'_> {
         };
         self.end_of_line()?;
         Ok(Stmt { line, kind })
+    }
+
+    /// The property named by the token `ahead` of here, if it is one.
+    fn prop_at(&self, ahead: usize) -> Option<Prop> {
+        let t = self.peek_at(ahead);
+        match (t.kind, t.value.as_str()) {
+            (TokenKind::Name, "x") => Some(Prop::X),
+            (TokenKind::Name, "y") => Some(Prop::Y),
+            (TokenKind::Name, "colour") => Some(Prop::Colour),
+            (TokenKind::Word, "size") => Some(Prop::Size),
+            (TokenKind::Word, "text") => Some(Prop::Text),
+            _ => None,
+        }
+    }
+
+    /// `x of ball = 5`, with the property word still to come.
+    fn set_prop(&mut self, prop: Prop) -> PResult<Stmt> {
+        let line = self.next().line;
+        self.next(); // `of`
+        let thing = self.primary()?.0;
+        if !self.is_symbol("=") {
+            return Err(self.not_understood());
+        }
+        self.next();
+        if self.at_line_end() {
+            return Err(self.not_understood());
+        }
+        let value = self.expr()?;
+        self.end_of_line()?;
+        Ok(Stmt {
+            line,
+            kind: StmtKind::SetProp { prop, thing, value },
+        })
+    }
+
+    /// `move ball left 2` or `move ball to 3, 4`, with `move` still to come.
+    fn move_statement(&mut self) -> PResult<StmtKind> {
+        self.next();
+        let thing = self.additive()?;
+        if self.eat_word("to") {
+            let x = self.additive()?;
+            if !self.is_symbol(",") {
+                return Err(self.not_understood());
+            }
+            self.next();
+            let y = self.additive()?;
+            return Ok(StmtKind::MoveTo { thing, x, y });
+        }
+        let dir = match self.peek().value.as_str() {
+            "left" => Dir::Left,
+            "right" => Dir::Right,
+            "up" => Dir::Up,
+            "down" => Dir::Down,
+            _ => return Err(self.not_understood()),
+        };
+        if self.peek().kind != TokenKind::Word {
+            return Err(self.not_understood());
+        }
+        self.next();
+        let amount = self.additive()?;
+        Ok(StmtKind::Move { thing, dir, amount })
+    }
+
+    /// A `when` block. Its line is one of the four shapes in `WHEN_SHAPE`.
+    fn when(&mut self, depth: usize) -> PResult<Stmt> {
+        let line = self.next().line;
+        if depth > 0 {
+            return Err(MonsoonError::new(line, EVENT_NESTED));
+        }
+        let first = self.peek().clone();
+        let second = self.peek_at(1).clone();
+        let is_word = |t: &Token, w: &str| t.kind == TokenKind::Word && t.value == w;
+        let trigger = if is_word(&second, "key") {
+            let key = match (first.kind, first.value.as_str()) {
+                (TokenKind::Word, "left") => Some(Key::Left),
+                (TokenKind::Word, "right") => Some(Key::Right),
+                (TokenKind::Word, "up") => Some(Key::Up),
+                (TokenKind::Word, "down") => Some(Key::Down),
+                (TokenKind::Name, "space") => Some(Key::Space),
+                (TokenKind::Name, v) if v.chars().count() == 1 => v
+                    .chars()
+                    .next()
+                    .map(|c| Key::Letter(c.to_ascii_lowercase())),
+                _ => None,
+            };
+            let Some(key) = key else {
+                return Err(MonsoonError::new(line, KEY_NAMES));
+            };
+            self.next();
+            self.next();
+            EventTrigger::Key(key)
+        } else if first.kind == TokenKind::Name && is_word(&second, "touches") {
+            let third = self.peek_at(2).clone();
+            let other = if is_word(&third, "edge") {
+                EventOther::Edge
+            } else if third.kind == TokenKind::Name {
+                EventOther::Thing(third.value)
+            } else {
+                return Err(MonsoonError::new(line, WHEN_SHAPE));
+            };
+            self.next();
+            self.next();
+            self.next();
+            EventTrigger::Touches {
+                thing: first.value,
+                other,
+            }
+        } else if first.kind == TokenKind::Name
+            && is_word(&second, "is")
+            && is_word(self.peek_at(2), "clicked")
+        {
+            self.next();
+            self.next();
+            self.next();
+            EventTrigger::Clicked(first.value)
+        } else {
+            return Err(MonsoonError::new(line, WHEN_SHAPE));
+        };
+        let body = self.block("when", depth, line)?;
+        Ok(Stmt {
+            line,
+            kind: StmtKind::Event { trigger, body },
+        })
+    }
+
+    /// An `every N seconds` block.
+    fn every(&mut self, depth: usize) -> PResult<Stmt> {
+        let line = self.next().line;
+        if depth > 0 {
+            return Err(MonsoonError::new(line, EVENT_NESTED));
+        }
+        let negative = self.is_symbol("-") && self.peek_at(1).kind == TokenKind::Number;
+        if negative {
+            self.next();
+        }
+        let number = self.peek().clone();
+        let unit = self.peek_at(1);
+        if number.kind != TokenKind::Number
+            || !(unit.kind == TokenKind::Word
+                && (unit.value == "second" || unit.value == "seconds"))
+        {
+            return Err(MonsoonError::new(line, EVERY_NUMBER));
+        }
+        let seconds = match number.value.parse::<f64>() {
+            Ok(n) if n.is_finite() => n,
+            _ => return Err(MonsoonError::new(line, TOO_BIG)),
+        };
+        if negative || seconds <= 0.0 {
+            return Err(MonsoonError::new(line, EVERY_POSITIVE));
+        }
+        self.next();
+        self.next();
+        let body = self.block("every", depth, line)?;
+        Ok(Stmt {
+            line,
+            kind: StmtKind::Event {
+                trigger: EventTrigger::Every(seconds),
+                body,
+            },
+        })
     }
 
     /// `otherwise`, `elif`, `elsif`: point to `else` or `else if`, keeping the rest of the line.
@@ -724,6 +903,13 @@ impl Parser<'_> {
                 self.node(line, ExprKind::Text(t.value), 1)
             }
             TokenKind::Name => {
+                if !self.in_item_index
+                    && self.prop_at(0).is_some()
+                    && self.peek_at(1).kind == TokenKind::Word
+                    && self.peek_at(1).value == "of"
+                {
+                    return self.prop_expr();
+                }
                 self.next();
                 if self.eat_word("with") {
                     self.deeper()?;
@@ -743,7 +929,9 @@ impl Parser<'_> {
                 }
                 self.next();
                 self.brackets += 1;
+                let was_index = std::mem::replace(&mut self.in_item_index, false);
                 let inner = self.expr_d()?;
+                self.in_item_index = was_index;
                 if !self.is_symbol(")") {
                     return Err(self.not_understood());
                 }
@@ -758,10 +946,27 @@ impl Parser<'_> {
 
     fn word_expr(&mut self, t: &Token) -> PResult<(Expr, usize)> {
         let line = t.line;
-        if GAME_WORDS.contains(&t.value.as_str()) {
-            return Err(self.game_word(t));
+        if COLOURS.contains(&t.value.as_str()) {
+            self.next();
+            return self.node(line, ExprKind::Text(t.value.clone()), 1);
+        }
+        let is_prop = self.peek_at(1).kind == TokenKind::Word && self.peek_at(1).value == "of";
+        if is_prop && self.prop_at(0).is_some() {
+            return self.prop_expr();
         }
         let (kind, d) = match t.value.as_str() {
+            "circle" | "square" | "text" => {
+                self.next();
+                self.deeper()?;
+                let shape = match t.value.as_str() {
+                    "circle" => ShapeKind::Circle,
+                    "square" => ShapeKind::Square,
+                    _ => ShapeKind::Text,
+                };
+                let r = self.shape(shape)?;
+                self.shallower(1);
+                r
+            }
             "yes" | "no" => {
                 self.next();
                 (ExprKind::Bool(t.value == "yes"), 0)
@@ -809,7 +1014,10 @@ impl Parser<'_> {
             "item" => {
                 self.next();
                 self.deeper()?;
-                let (index, id) = self.additive_d()?;
+                let was_index = std::mem::replace(&mut self.in_item_index, true);
+                let index = self.additive_d();
+                self.in_item_index = was_index;
+                let (index, id) = index?;
                 if !self.eat_word("of") {
                     return Err(self.not_understood());
                 }
@@ -847,5 +1055,80 @@ impl Parser<'_> {
             _ => return Err(self.not_understood_at(self.index(0))),
         };
         self.node(line, kind, 1 + d)
+    }
+
+    /// `x of ball`, with the property word still to come.
+    fn prop_expr(&mut self) -> PResult<(Expr, usize)> {
+        let line = self.peek().line;
+        let prop = self.prop_at(0).ok_or_else(|| self.not_understood())?;
+        self.next();
+        self.next(); // `of`
+        self.deeper()?;
+        let (thing, d) = self.primary()?;
+        self.shallower(1);
+        self.node(
+            line,
+            ExprKind::Prop {
+                prop,
+                thing: bx(thing),
+            },
+            1 + d,
+        )
+    }
+
+    /// The rest of a shape after `circle`, `square` or `text`: its text, then its options in any order.
+    fn shape(&mut self, shape: ShapeKind) -> PResult<(ExprKind, usize)> {
+        let mut deepest = 0;
+        let mut text = None;
+        if shape == ShapeKind::Text {
+            if self.at_line_end() {
+                return Err(self.not_understood());
+            }
+            let (words, d) = self.additive_d()?;
+            deepest = d;
+            text = Some(bx(words));
+        }
+        let mut colour = None;
+        let mut size = None;
+        let mut at = None;
+        loop {
+            let t = self.peek().clone();
+            if t.kind == TokenKind::Name {
+                let message = COLOUR_UNKNOWN.replace("{word}", &t.value);
+                return Err(MonsoonError::new(t.line, message));
+            }
+            if t.kind != TokenKind::Word {
+                break;
+            }
+            if COLOURS.contains(&t.value.as_str()) && colour.is_none() {
+                self.next();
+                colour = Some(t.value);
+            } else if t.value == "size" && size.is_none() {
+                self.next();
+                let (value, d) = self.additive_d()?;
+                deepest = deepest.max(d);
+                size = Some(bx(value));
+            } else if t.value == "at" && at.is_none() {
+                self.next();
+                let (x, xd) = self.additive_d()?;
+                if !self.is_symbol(",") {
+                    return Err(self.not_understood());
+                }
+                self.next();
+                let (y, yd) = self.additive_d()?;
+                deepest = deepest.max(xd).max(yd);
+                at = Some((bx(x), bx(y)));
+            } else {
+                break;
+            }
+        }
+        let kind = ExprKind::Shape {
+            shape,
+            colour,
+            size,
+            at,
+            text,
+        };
+        Ok((kind, deepest))
     }
 }
