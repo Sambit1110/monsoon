@@ -7,6 +7,9 @@ license = "MIT"
 [dependencies]
 unicode-segmentation = "1.12"
 macroquad = { version = "0.4", default-features = false }
+image = { version = "0.24", default-features = false, features = ["png"] }
+audrey = { version = "0.3", default-features = false, features = ["wav", "ogg_vorbis"] }
+monsoon-sound = { path = "../monsoon-sound" }
 
 [[bin]]
 name = "monsoon"

@@ -3,7 +3,8 @@
 use crate::ast::{Dir, Prop};
 use crate::engine::{Colour, Engine, ShapeKind, ThingId};
 use crate::errors::{
-    LIST_TOO_BIG, MonsoonError, SIZE_POSITIVE, TEXT_ONLY, TEXT_TOO_LONG, TOO_BIG,
+    LIST_TOO_BIG, MonsoonError, NEEDS_TEXT, NO_COLOUR, PICTURE_ONLY, PICTURE_RUNTIME, SIZE_POSITIVE,
+    TEXT_ONLY, TEXT_TOO_LONG, TOO_BIG,
 };
 use crate::value::{List, Value, format_value, same, shown_len, tidy_number};
 use unicode_segmentation::UnicodeSegmentation;
@@ -442,10 +443,28 @@ pub fn make_shape(
     Ok(Value::Thing(crate::value::Thing { id, kind }))
 }
 
+/// The picture a name (a built-in or a file the program names) stands for.
+fn picture_named(stage: &Engine, name: &str, line: usize) -> Res<crate::assets::PictureId> {
+    match stage.names().picture(name) {
+        Some(p) => Ok(p),
+        None => fail(line, PICTURE_RUNTIME.replace("{shown}", name)),
+    }
+}
+
+/// Makes a picture from its name or file and size, x and y values.
+pub fn make_picture(stage: &mut Engine, name: &str, size: &Value, x: &Value, y: &Value, line: usize) -> Res<Value> {
+    let picture = picture_named(stage, name, line)?;
+    let size = size_for(size, line)?;
+    let x = number_for("x of", "x of ball = 5", x, line)?;
+    let y = number_for("y of", "y of ball = 5", y, line)?;
+    let id = stage.make_picture(picture, size, x, y);
+    Ok(Value::Thing(crate::value::Thing { id, kind: ShapeKind::Picture }))
+}
+
 pub fn move_shape(stage: &mut Engine, thing: &Value, dir: Dir, amount: &Value, line: usize) -> Res<()> {
     let id = shape_of("move", thing, stage, line)?;
     let n = number_for("move", "move ball left 1", amount, line)?;
-    let t = stage.thing_mut(id);
+    let t = stage.thing(id);
     let (x, y) = match dir {
         Dir::Left => (t.x - n, t.y),
         Dir::Right => (t.x + n, t.y),
@@ -455,8 +474,7 @@ pub fn move_shape(stage: &mut Engine, thing: &Value, dir: Dir, amount: &Value, l
     if !x.is_finite() || !y.is_finite() {
         return fail(line, TOO_BIG);
     }
-    t.x = x;
-    t.y = y;
+    stage.set_position(id, x, y);
     Ok(())
 }
 
@@ -467,9 +485,7 @@ pub fn move_to(stage: &mut Engine, thing: &Value, x: &Value, y: &Value, line: us
     if !x.is_finite() || !y.is_finite() {
         return fail(line, TOO_BIG);
     }
-    let t = stage.thing_mut(id);
-    t.x = x;
-    t.y = y;
+    stage.set_position(id, x, y);
     Ok(())
 }
 
@@ -480,6 +496,7 @@ fn prop_word(prop: Prop) -> &'static str {
         Prop::Size => "size of",
         Prop::Colour => "colour of",
         Prop::Text => "text of",
+        Prop::Picture => "picture of",
     }
 }
 
@@ -490,24 +507,52 @@ pub fn get_prop(stage: &Engine, prop: Prop, thing: &Value, line: usize) -> Res<V
         Prop::X => Value::Number(t.x),
         Prop::Y => Value::Number(t.y),
         Prop::Size => Value::Number(t.size),
+        Prop::Colour if t.kind == ShapeKind::Picture => return fail(line, NO_COLOUR),
         Prop::Colour => Value::Text(t.colour.name().into()),
         Prop::Text if t.kind == ShapeKind::Text => Value::Text(t.text.as_str().into()),
         Prop::Text => return fail(line, TEXT_ONLY),
+        Prop::Picture => match t.picture {
+            Some(p) => Value::Text(stage.names().picture_name(p).into()),
+            None => return fail(line, PICTURE_ONLY),
+        },
     })
 }
 
 pub fn set_prop(stage: &mut Engine, prop: Prop, thing: &Value, value: &Value, line: usize) -> Res<()> {
     let id = shape_of(prop_word(prop), thing, stage, line)?;
     match prop {
-        Prop::X => stage.thing_mut(id).x = finite_for("x of", "x of ball = 5", value, line)?,
-        Prop::Y => stage.thing_mut(id).y = finite_for("y of", "y of ball = 5", value, line)?,
+        Prop::X => {
+            let x = finite_for("x of", "x of ball = 5", value, line)?;
+            let y = stage.thing(id).y;
+            stage.set_position(id, x, y);
+        }
+        Prop::Y => {
+            let y = finite_for("y of", "y of ball = 5", value, line)?;
+            let x = stage.thing(id).x;
+            stage.set_position(id, x, y);
+        }
         Prop::Size => stage.thing_mut(id).size = size_for(value, line)?,
-        Prop::Colour => stage.thing_mut(id).colour = colour_for(value, line)?,
+        Prop::Colour => {
+            if stage.thing(id).kind == ShapeKind::Picture {
+                return fail(line, NO_COLOUR);
+            }
+            stage.thing_mut(id).colour = colour_for(value, line)?
+        }
         Prop::Text => {
             if stage.thing(id).kind != ShapeKind::Text {
                 return fail(line, TEXT_ONLY);
             }
             stage.thing_mut(id).text = show(value, line)?;
+        }
+        Prop::Picture => {
+            if stage.thing(id).kind != ShapeKind::Picture {
+                return fail(line, PICTURE_ONLY);
+            }
+            let Value::Text(name) = value else {
+                return fail(line, NEEDS_TEXT);
+            };
+            let picture = picture_named(stage, name, line)?;
+            stage.thing_mut(id).picture = Some(picture);
         }
     }
     Ok(())

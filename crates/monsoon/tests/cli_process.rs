@@ -315,3 +315,25 @@ fn no_display_on_linux_gives_a_plain_sentence() {
     );
     assert!(out.stdout.is_empty());
 }
+
+#[test]
+fn a_missing_picture_stops_before_any_window() {
+    let dir = temp_path("missing-picture");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mon = dir.join("game.mon");
+    std::fs::write(&mon, "hero = picture \"hero.png\"").unwrap();
+    let out = run(&["run", mon.to_str().unwrap()], b"");
+    assert_eq!(out.code, 1);
+    assert_eq!(out.err(), "Line 1: Can't find the picture hero.png next to game.mon.\n");
+    assert!(out.stdout.is_empty());
+
+    std::fs::write(dir.join("hero.png"), "not a png").unwrap();
+    let out = run(&["run", mon.to_str().unwrap()], b"");
+    assert_eq!(out.code, 1);
+    assert_eq!(
+        out.err(),
+        "Line 1: Monsoon couldn't read hero.png. Check that it really is a PNG file.\n"
+    );
+    assert_never_panicked(&out);
+    let _ = std::fs::remove_dir_all(&dir);
+}

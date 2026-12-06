@@ -4,7 +4,7 @@ use crate::ast::*;
 use crate::engine::ShapeKind;
 use crate::errors::{
     COLOUR_UNKNOWN, EVENT_NESTED, EVERY_NUMBER, EVERY_POSITIVE, HIDE_NOT_YET, KEY_NAMES,
-    MonsoonError, TOO_BIG, WHEN_SHAPE,
+    MonsoonError, PICTURE_COLOUR, PICTURE_WHAT, PLAY_WHAT, TOO_BIG, WHEN_SHAPE,
 };
 use crate::habits::{else_line, is_other_else_word};
 use crate::tokenizer::tokenize;
@@ -331,7 +331,29 @@ impl Parser<'_> {
             }
             "stop" => {
                 self.next();
-                StmtKind::Stop
+                if self.eat_word("music") {
+                    StmtKind::StopMusic
+                } else {
+                    StmtKind::Stop
+                }
+            }
+            // A picture on its own line is made but not named.
+            "picture" => StmtKind::PictureLine(self.expr()?),
+            "play" => {
+                self.next();
+                let music = if self.eat_word("sound") {
+                    false
+                } else if self.eat_word("music") {
+                    true
+                } else {
+                    return Err(MonsoonError::new(line, PLAY_WHAT));
+                };
+                let source = self.asset_source(line, PLAY_WHAT)?;
+                if music {
+                    StmtKind::PlayMusic(source)
+                } else {
+                    StmtKind::PlaySound(source)
+                }
             }
             "wait" => {
                 self.next();
@@ -356,6 +378,7 @@ impl Parser<'_> {
             (TokenKind::Name, "colour") => Some(Prop::Colour),
             (TokenKind::Word, "size") => Some(Prop::Size),
             (TokenKind::Word, "text") => Some(Prop::Text),
+            (TokenKind::Word, "picture") => Some(Prop::Picture),
             _ => None,
         }
     }
@@ -967,6 +990,13 @@ impl Parser<'_> {
                 self.shallower(1);
                 r
             }
+            "picture" => {
+                self.next();
+                self.deeper()?;
+                let r = self.picture(line)?;
+                self.shallower(1);
+                r
+            }
             "yes" | "no" => {
                 self.next();
                 (ExprKind::Bool(t.value == "yes"), 0)
@@ -1074,6 +1104,58 @@ impl Parser<'_> {
             },
             1 + d,
         )
+    }
+
+    /// A built-in name (any single name or word) or a file name in quotes.
+    fn asset_source(&mut self, line: usize, what: &str) -> PResult<AssetSource> {
+        let t = self.peek().clone();
+        match t.kind {
+            TokenKind::Text => {
+                self.next();
+                Ok(AssetSource::File(t.value))
+            }
+            TokenKind::Name | TokenKind::Word => {
+                self.next();
+                Ok(AssetSource::BuiltIn(t.value))
+            }
+            _ => Err(MonsoonError::new(line, what)),
+        }
+    }
+
+    /// The rest of a picture after `picture`: its source, then `size` and `at` in any order.
+    fn picture(&mut self, line: usize) -> PResult<(ExprKind, usize)> {
+        let source = self.asset_source(line, PICTURE_WHAT)?;
+        let mut deepest = 0;
+        let mut size = None;
+        let mut at = None;
+        loop {
+            let t = self.peek().clone();
+            if t.kind != TokenKind::Word {
+                break;
+            }
+            if COLOURS.contains(&t.value.as_str()) {
+                let message = PICTURE_COLOUR.replace("{word}", &t.value);
+                return Err(MonsoonError::new(t.line, message));
+            } else if t.value == "size" && size.is_none() {
+                self.next();
+                let (value, d) = self.additive_d()?;
+                deepest = deepest.max(d);
+                size = Some(bx(value));
+            } else if t.value == "at" && at.is_none() {
+                self.next();
+                let (x, xd) = self.additive_d()?;
+                if !self.is_symbol(",") {
+                    return Err(self.not_understood());
+                }
+                self.next();
+                let (y, yd) = self.additive_d()?;
+                deepest = deepest.max(xd).max(yd);
+                at = Some((bx(x), bx(y)));
+            } else {
+                break;
+            }
+        }
+        Ok((ExprKind::Picture { source, size, at }, deepest))
     }
 
     /// The rest of a shape after `circle`, `square` or `text`: its text, then its options in any order.

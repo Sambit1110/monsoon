@@ -1,5 +1,6 @@
 use monsoon::bytecode::Program;
-use monsoon::cli::{CliIo, FileRead, main_with};
+use monsoon::assets::Assets;
+use monsoon::cli::{AssetRead, CliIo, FileRead, main_with, read_asset_from_disk};
 use monsoon::errors::{WORKER_PANIC, format_error};
 use monsoon::game::{Game, GameState, FrameOutput};
 use monsoon::host::Host;
@@ -44,11 +45,18 @@ impl CliIo for RealIo {
         &mut self.host
     }
 
-    fn play(&mut self, program: &Program, file: &str) -> i32 {
+    fn read_asset(&mut self, path: &str) -> AssetRead {
+        read_asset_from_disk(path)
+    }
+
+    fn play(&mut self, program: &Program, file: &str, assets: Assets) -> i32 {
         let mut random = TerminalHost::new();
-        let mut game = Game::new(program, Box::new(move || random.random()));
+        let Assets { names, pictures, sounds } = assets;
+        let mut game = Game::with_names(program, names, Box::new(move || random.random()));
         let open = ToWindow::Open {
             title: window_title(file),
+            pictures,
+            sounds,
         };
         if self.to_window.send(open).is_err() {
             return 1;
@@ -58,6 +66,7 @@ impl CliIo for RealIo {
             let FrameOutput {
                 draw,
                 printed,
+                sounds,
                 state,
             } = game.frame(&input);
             for line in &printed {
@@ -72,6 +81,7 @@ impl CliIo for RealIo {
             let output = FrameOutput {
                 draw,
                 printed: Vec::new(),
+                sounds,
                 state,
             };
             if self.to_window.send(ToWindow::Frame(output)).is_err() {
@@ -112,8 +122,8 @@ fn main() {
             continue;
         };
         // The first thing the worker says decides whether there is a window.
-        if let Ok(ToWindow::Open { title }) = from_worker.recv() {
-            window::open(title, to_worker, from_worker, worker);
+        if let Ok(ToWindow::Open { title, pictures, sounds }) = from_worker.recv() {
+            window::open(title, pictures, sounds, to_worker, from_worker, worker);
         }
         let code = worker.join().unwrap_or_else(|_| {
             write_stderr(&format!("{WORKER_PANIC}\n"));

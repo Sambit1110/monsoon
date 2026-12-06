@@ -1,0 +1,21 @@
+# Walk the knight into the coins with the arrow keys. Each coin plays a sound and scores a point.
+score = 0
+background green
+hero = picture knight at 10.5, 8
+coin = picture coin at random 2 to 19, random 2 to 14
+label = text "Coins: 0" at 3, 1
+
+when left key
+    move hero left 1
+when right key
+    move hero right 1
+when up key
+    move hero up 1
+when down key
+    move hero down 1
+
+when hero touches coin
+    play sound coin
+    score = score + 1
+    text of label = "Coins: " + score
+    move coin to random 2 to 19, random 2 to 14

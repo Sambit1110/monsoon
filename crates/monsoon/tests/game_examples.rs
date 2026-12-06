@@ -1,7 +1,7 @@
 //! The game examples in `examples/games/`, run headless with `Game`.
 //! Random is always 0, so `random 1 to 20` gives 1.
 
-use monsoon::{ast::Key, compile::compile, engine::*, game::*};
+use monsoon::{assets::{AssetNames, BUILTIN_SOUNDS, SoundId}, ast::Key, compile::compile, engine::*, game::*};
 use std::path::{Path, PathBuf};
 
 fn games_dir() -> PathBuf {
@@ -29,7 +29,7 @@ fn load(name: &str) -> monsoon::bytecode::Program {
 }
 
 fn new_game(program: &monsoon::bytecode::Program) -> Game<'_> {
-    Game::new(program, Box::new(|| 0.0))
+    Game::with_names(program, AssetNames::builtin(), Box::new(|| 0.0))
 }
 
 fn tick(game: &mut Game, dt: f64, keys: &[Key]) -> FrameOutput {
@@ -163,4 +163,31 @@ fn catch_the_star_player_cannot_leave_the_screen() {
     }
     assert_eq!(min_x, 48.0 - 16.0); // centre at column 1.5
     assert_eq!(max_x, (19.5 - 0.5) * 32.0);
+}
+
+#[test]
+fn coin_collector_scores_and_plays_a_sound() {
+    let program = load("coin-collector");
+    let mut game = new_game(&program);
+    let coin = SoundId(BUILTIN_SOUNDS.iter().position(|n| *n == "coin").unwrap() as u16);
+    tick(&mut game, 0.0, &[]); // the top-level lines run; the coin is at 2, 2
+    let mut scored_at = None;
+    // The coin is at 2, 2 (pixels 48, 48). Hold Up until the knight is level with it, then
+    // hold Left, so the knight walks straight into the coin.
+    let mut hero_y = f64::MAX;
+    for i in 0..400 {
+        let key = if hero_y > 52.0 { Key::Up } else { Key::Left };
+        let out = tick(&mut game, 0.0625, &[key]);
+        not_failed(&out, "coin-collector");
+        if let Some(DrawItem::Picture { y, .. }) = out.draw.iter().find(|d| matches!(d, DrawItem::Picture { .. })) {
+            hero_y = *y;
+        }
+        let label = out.draw.iter().any(|d| matches!(d, DrawItem::Text { text, .. } if text == "Coins: 1"));
+        if label {
+            assert!(out.sounds.contains(&SoundCmd::Play(coin)), "frame {i}: {:?}", out.sounds);
+            scored_at = Some(i);
+            break;
+        }
+    }
+    assert!(scored_at.is_some(), "the label never showed \"Coins: 1\"");
 }

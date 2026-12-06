@@ -774,3 +774,16 @@ fn colour_words_are_text_values() {
     );
     assert_eq!(value_of("c = red").kind, ExprKind::Text("red".to_string()));
 }
+
+#[test]
+fn picture_and_play_statements_parse() {
+    use monsoon::ast::{AssetSource, ExprKind, StmtKind};
+    let p = parse("play sound coin\nplay music \"a.ogg\"\nstop music\nstop\npicture of h = \"slime\"\nx = picture key at 1, 2 size 3").unwrap();
+    assert_eq!(p.body[0].kind, StmtKind::PlaySound(AssetSource::BuiltIn("coin".into())));
+    assert_eq!(p.body[1].kind, StmtKind::PlayMusic(AssetSource::File("a.ogg".into())));
+    assert_eq!(p.body[2].kind, StmtKind::StopMusic);
+    assert_eq!(p.body[3].kind, StmtKind::Stop);
+    assert!(matches!(p.body[4].kind, StmtKind::SetProp { prop: monsoon::ast::Prop::Picture, .. }));
+    let StmtKind::Assign { value, .. } = &p.body[5].kind else { panic!() };
+    assert!(matches!(&value.kind, ExprKind::Picture { source: AssetSource::BuiltIn(n), size: Some(_), at: Some(_) } if n == "key"));
+}

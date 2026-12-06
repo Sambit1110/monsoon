@@ -1,7 +1,7 @@
 //! The instructions the VM runs, the compiler that makes them, and the listing that shows them.
 
 use crate::ast::{
-    BinOp, CompareOp, Dir, EventOther, EventTrigger, Expr, ExprKind, Key, LogicOp, Prop, Stmt,
+    AssetSource, BinOp, CompareOp, Dir, EventOther, EventTrigger, Expr, ExprKind, Key, LogicOp, Prop, Stmt,
     StmtKind,
 };
 use crate::checker::{CheckedProgram, assigned_names};
@@ -100,6 +100,14 @@ pub enum Op {
     RemoveThing,
     /// Pops a colour.
     Background,
+    /// Pops y, x, size; the constant is the picture's name or file; pushes the picture.
+    MakePicture(u32),
+    /// `play sound`: the constant is the sound's name or file.
+    PlaySound(u32),
+    /// `play music`: the constant is the music's file.
+    PlayMusic(u32),
+    /// `stop music`.
+    StopMusic,
 }
 
 #[derive(Debug, Clone)]
@@ -146,6 +154,22 @@ pub struct Program {
     pub global_names: Vec<String>,
     pub events: Vec<EventChunk>,
     pub is_game: bool,
+    /// Every picture and sound file the program names, first use only, in source order.
+    pub files: Vec<FileUse>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    Picture,
+    Sound,
+}
+
+/// A file a program names in quotes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileUse {
+    pub kind: FileKind,
+    pub file: String,
+    pub line: usize,
 }
 
 // ---- compiler ----
@@ -232,6 +256,7 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
         global_names: checked.globals.clone(),
         events,
         is_game: checked.is_game,
+        files: checked.files.clone(),
     })
 }
 
@@ -270,6 +295,7 @@ fn prop_word(p: Prop) -> &'static str {
         Prop::Size => "size",
         Prop::Colour => "colour",
         Prop::Text => "text",
+        Prop::Picture => "picture",
     }
 }
 
@@ -398,6 +424,10 @@ impl<'a> Compiler<'a> {
             StmtKind::Print(e) => {
                 self.expr(e);
                 self.emit(Op::Print, line);
+            }
+            StmtKind::PictureLine(e) => {
+                self.expr(e);
+                self.emit(Op::Drop, line);
             }
             StmtKind::AskStmt(e) => {
                 self.expr(e);
@@ -528,6 +558,17 @@ impl<'a> Compiler<'a> {
                 self.expr(e);
                 self.emit(Op::Background, line);
             }
+            StmtKind::PlaySound(source) => {
+                let c = self.source_constant(source);
+                self.emit(Op::PlaySound(c), line);
+            }
+            StmtKind::PlayMusic(source) => {
+                let c = self.source_constant(source);
+                self.emit(Op::PlayMusic(c), line);
+            }
+            StmtKind::StopMusic => {
+                self.emit(Op::StopMusic, line);
+            }
             StmtKind::RemoveThing(e) => {
                 self.expr(e);
                 self.emit(Op::RemoveThing, line);
@@ -535,6 +576,12 @@ impl<'a> Compiler<'a> {
             // Event blocks are compiled into their own chunks; the checker keeps them top-level.
             StmtKind::Event { .. } => {}
         }
+    }
+
+    /// The constant holding a picture's or sound's name or file text.
+    fn source_constant(&mut self, source: &AssetSource) -> u32 {
+        let (AssetSource::BuiltIn(n) | AssetSource::File(n)) = source;
+        self.constant(Value::Text(n.as_str().into()))
     }
 
     fn default_number(&mut self, n: f64, line: usize) {
@@ -688,6 +735,24 @@ impl<'a> Compiler<'a> {
                 }
                 self.emit(Op::MakeShape(*shape), line);
             }
+            ExprKind::Picture { source, size, at } => {
+                match size {
+                    Some(s) => self.expr(s),
+                    None => self.default_number(1.0, line),
+                }
+                match at {
+                    Some((x, y)) => {
+                        self.expr(x);
+                        self.expr(y);
+                    }
+                    None => {
+                        self.default_number(10.5, line);
+                        self.default_number(8.0, line);
+                    }
+                }
+                let c = self.source_constant(source);
+                self.emit(Op::MakePicture(c), line);
+            }
             ExprKind::Prop { prop, thing } => {
                 self.expr(thing);
                 self.emit(Op::GetProp(*prop), line);
@@ -726,6 +791,13 @@ fn with_label(chunk: &Chunk, head: &str, label: Option<u32>) -> String {
     match label.and_then(|i| chunk.constants.get(i as usize)) {
         Some(v) => format!("{head} {}", format_value(v)),
         None => head.to_string(),
+    }
+}
+
+fn constant_text(chunk: &Chunk, i: u32) -> String {
+    match chunk.constants.get(i as usize) {
+        Some(v) => quote(&format_value(v)),
+        None => "?".into(),
     }
 }
 
@@ -803,6 +875,10 @@ fn op_text(program: &Program, chunk: &Chunk, op: &Op) -> String {
         Op::SetProp(p) => format!("set {} of", prop_word(*p)),
         Op::RemoveThing => "remove shape".into(),
         Op::Background => "background".into(),
+        Op::MakePicture(c) => format!("make picture {}", constant_text(chunk, *c)),
+        Op::PlaySound(c) => format!("play sound {}", constant_text(chunk, *c)),
+        Op::PlayMusic(c) => format!("play music {}", constant_text(chunk, *c)),
+        Op::StopMusic => "stop music".into(),
     }
 }
 

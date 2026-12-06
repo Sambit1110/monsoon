@@ -1,6 +1,7 @@
 //! Random sources must never make the compiler or the VM panic.
 //! A `Step::Error` is fine; only a panic (or the "bug in Monsoon" message) fails.
 
+use monsoon::assets::AssetNames;
 use monsoon::ast::Key;
 use monsoon::compile::compile;
 use monsoon::game::{FrameInput, Game, GameState};
@@ -288,6 +289,11 @@ fn wait_for_a_huge_time_is_recorded_not_a_panic() {
 
 // ---- the game driver ----
 
+/// Real built-in picture names, a misspelling, a file name and a plain word.
+const PICTURE_WORDS: &[&str] = &["knight", "coin", "slime", "heart", "knigt", "zebra", "\"hero.png\"", "\"a.jpg\"", "n"];
+/// Real built-in sound names, a misspelling, a file name and a plain word.
+const SOUND_WORDS: &[&str] = &["coin", "hit", "door", "click", "con", "banana", "\"jump.wav\"", "\"jump.mp3\"", "n"];
+
 fn game_expr(rng: &mut Rng, huge: &str) -> String {
     let leaves = [
         "1", "0.5", "-3", "0", "speed", "n", "x of a", "y of b", "size of a", "x of t",
@@ -305,7 +311,7 @@ fn game_expr(rng: &mut Rng, huge: &str) -> String {
 fn game_statement(rng: &mut Rng, huge: &str, out: &mut String, indent: &str) {
     let shape = |rng: &mut Rng| rng.pick(&["a", "b", "t"]);
     let e = |rng: &mut Rng| game_expr(rng, huge);
-    let line = match rng.below(22) {
+    let line = match rng.below(27) {
         0..=3 => format!("move {} {} {}", shape(rng), rng.pick(&["left", "right", "up", "down"]), e(rng)),
         4 => format!("move {} to {}, {}", shape(rng), e(rng), e(rng)),
         5 => format!("x of {} = {}", shape(rng), e(rng)),
@@ -322,6 +328,11 @@ fn game_statement(rng: &mut Rng, huge: &str, out: &mut String, indent: &str) {
         18 => format!("if {} > {}\n{indent}    print n", e(rng), e(rng)),
         20 => format!("move {0} right {1}\n{indent}move {0} right {1}\n{indent}move {0} left x of {0}", shape(rng), huge),
         21 => format!("x of {0} = {1}\n{indent}x of {0} = x of {0} * 3\n{indent}move b left x of {0}", shape(rng), huge),
+        22 => format!("a = picture {}", rng.pick(PICTURE_WORDS)),
+        23 => format!("play sound {}", rng.pick(SOUND_WORDS)),
+        24 => format!("picture of {} = {}", shape(rng), rng.pick(&["\"knight\"", "\"nope.png\"", "\"\"", "n", "\"coin\"", "\"x.PNG\""])),
+        25 => format!("b = picture {} at {}, {}", rng.pick(PICTURE_WORDS), e(rng), e(rng)),
+        26 => rng.pick(&["play music \"song.ogg\"", "stop music", "play sound \"hit.wav\""]).to_string(),
         _ => format!("a = {}", rng.pick(&["circle red", "square blue at 3, 3", "text \"yo\"", "n"])),
     };
     out.push_str(indent);
@@ -373,7 +384,7 @@ fn random_game_programs_never_panic_the_driver() {
         let mut frame_rng = Rng(rng.next());
         let mut randoms = Rng(rng.next());
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut game = Game::new(&program, Box::new(move || (randoms.next() % 1000) as f64 / 1000.0));
+            let mut game = Game::with_names(&program, AssetNames::builtin(), Box::new(move || (randoms.next() % 1000) as f64 / 1000.0));
             for _ in 0..120 {
                 let mut keys_down = Vec::new();
                 for key in [Key::Left, Key::Right, Key::Up, Key::Down, Key::Space, Key::Letter('a')] {

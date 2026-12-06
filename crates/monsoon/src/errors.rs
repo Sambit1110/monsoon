@@ -64,3 +64,29 @@ pub const TEXT_ONLY: &str = "Only a text shape has `text of`, like `label = text
 pub const NO_WINDOW: &str = "Monsoon couldn't open a game window on this computer.";
 pub const WORKER_PANIC: &str =
     "Something went wrong inside Monsoon. This is a bug in Monsoon, not in your code.";
+
+// Picture and sound messages found while reading the program.
+pub const PICTURE_UNKNOWN_HINT: &str = "Monsoon has no built-in picture called `{word}`. Did you mean `{suggestion}`?";
+pub const PICTURE_UNKNOWN: &str = "Monsoon has no built-in picture called `{word}`. To use your own picture, write its file name in quotes, like `picture \"{word}.png\"`.";
+pub const SOUND_UNKNOWN_HINT: &str = "Monsoon has no built-in sound called `{word}`. Did you mean `{suggestion}`?";
+pub const SOUND_UNKNOWN: &str = "Monsoon has no built-in sound called `{word}`. To use your own sound, write its file name in quotes, like `play sound \"{word}.wav\"`.";
+pub const MUSIC_NONE: &str = "Monsoon doesn't have built-in music yet. Use your own music file, like `play music \"song.ogg\"`.";
+pub const PICTURE_TYPE: &str = "Monsoon can only use PNG pictures. Save {file} as a .png file and use that.";
+pub const SOUND_TYPE: &str = "Monsoon can only play WAV and OGG sounds. Save {file} as a .wav or .ogg file and use that.";
+pub const PICTURE_QUOTED: &str = "`{word}` is a built-in picture, so write it without quotes, like `picture {word}`.";
+pub const SOUND_QUOTED: &str = "`{word}` is a built-in sound, so write it without quotes, like `play sound {word}`.";
+pub const PICTURE_NEEDS_QUOTES: &str = "After `picture of`, put the picture's name in quotes, like `picture of {shape} = \"{word}\"`.";
+pub const PICTURE_WHAT: &str = "`picture` needs a picture name or a file name in quotes, like `picture knight` or `picture \"hero.png\"`.";
+pub const PICTURE_COLOUR: &str = "A picture keeps its own colours, so it can't be `{word}`. For a coloured shape, use `circle {word}` or `square {word}`.";
+pub const PLAY_WHAT: &str = "A `play` line looks like `play sound coin` or `play music \"song.ogg\"`.";
+pub const GAMES_ONLY: &str = "`{word}` works in games. To make a game, add a picture or a shape, like `hero = picture knight`.";
+pub const PICTURE_ONLY: &str = "Only a picture has `picture of`, like `chest = picture chest`.";
+pub const NO_COLOUR: &str = "A picture keeps its own colours, so it has no `colour of`.";
+pub const PICTURE_RUNTIME: &str = "Monsoon doesn't know the picture \"{shown}\". Use a built-in picture like \"knight\", or a picture file your program names in quotes, like `picture \"hero.png\"`.";
+pub const NEEDS_TEXT: &str = "`picture of` needs a picture name in quotes, like `picture of hero = \"slime\"`.";
+
+// Picture and sound files, before the window opens.
+pub const FILE_MISSING: &str = "Can't find the {kind} {file} next to {mon}.";
+pub const FILE_BROKEN: &str = "Monsoon couldn't read {file}. Check that it really is a {format} file.";
+pub const PICTURE_TOO_BIG: &str = "{file} is {w} × {h} pixels. Pictures can be at most 2048 × 2048.";
+pub const FILE_TOO_BIG: &str = "{file} is too big. Picture and sound files can be at most 20 MB.";

@@ -1,7 +1,14 @@
 //! Finds mistakes a student can fix before running the program.
 
-use crate::ast::{EventOther, EventTrigger, Expr, ExprKind, Program, Stmt, StmtKind};
-use crate::errors::{ASK_IN_GAME, EVENT_NESTED, EVENT_SUBJECT, MonsoonError};
+use crate::assets::{BUILTIN_PICTURES, BUILTIN_SOUNDS};
+use crate::ast::{
+    AssetSource, EventOther, EventTrigger, Expr, ExprKind, Program, Prop, Stmt, StmtKind,
+};
+use crate::bytecode::{FileKind, FileUse};
+use crate::errors::{
+    ASK_IN_GAME, EVENT_NESTED, EVENT_SUBJECT, GAMES_ONLY, MUSIC_NONE, MonsoonError, PICTURE_TYPE, PICTURE_QUOTED, PICTURE_NEEDS_QUOTES, SOUND_QUOTED,
+    PICTURE_UNKNOWN, PICTURE_UNKNOWN_HINT, SOUND_TYPE, SOUND_UNKNOWN, SOUND_UNKNOWN_HINT,
+};
 use crate::suggest::closest_word;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -19,6 +26,8 @@ pub struct CheckedProgram {
     pub globals: Vec<String>,
     /// True if the program has any shape, `move`, property, `background` or event block.
     pub is_game: bool,
+    /// Every picture and sound file named in quotes, first use only, in source order.
+    pub files: Vec<FileUse>,
 }
 
 // Words a suggestion may offer, by where the mistake is.
@@ -126,11 +135,17 @@ pub fn check(program: Program, source: &str) -> Result<CheckedProgram, MonsoonEr
     {
         return Err(MonsoonError::new(line, ASK_IN_GAME));
     }
+    if !found.game
+        && let Some((line, word)) = found.play
+    {
+        return Err(MonsoonError::new(line, GAMES_ONLY.replace("{word}", word)));
+    }
     Ok(CheckedProgram {
         body,
         words: c.words,
         globals: c.globals,
         is_game: found.game,
+        files: found.files,
     })
 }
 
@@ -139,6 +154,35 @@ pub fn check(program: Program, source: &str) -> Result<CheckedProgram, MonsoonEr
 struct Scan {
     game: bool,
     ask: Option<usize>,
+    /// The first `play` or `stop music`: its line, and the word to name in the message.
+    play: Option<(usize, &'static str)>,
+    files: Vec<FileUse>,
+}
+
+impl Scan {
+    fn file(&mut self, kind: FileKind, file: &str, line: usize) {
+        if !self.files.iter().any(|u| u.kind == kind && u.file == file) {
+            self.files.push(FileUse {
+                kind,
+                file: file.to_string(),
+                line,
+            });
+        }
+    }
+
+    fn source(&mut self, kind: FileKind, source: &AssetSource, line: usize) {
+        if let AssetSource::File(file) = source {
+            self.file(kind, file, line);
+        }
+    }
+}
+
+/// True for a text ending in a picture file extension (any case).
+fn looks_like_picture_file(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"]
+        .iter()
+        .any(|e| lower.ends_with(e))
 }
 
 fn scan_stmts(body: &[Stmt], f: &mut Scan) {
@@ -150,7 +194,9 @@ fn scan_stmts(body: &[Stmt], f: &mut Scan) {
 fn scan_stmt(s: &Stmt, f: &mut Scan) {
     match &s.kind {
         StmtKind::Assign { value, .. } => scan_expr(value, f),
-        StmtKind::Print(v) | StmtKind::Wait(v) | StmtKind::GiveBack(v) => scan_expr(v, f),
+        StmtKind::Print(v) | StmtKind::Wait(v) | StmtKind::GiveBack(v) | StmtKind::PictureLine(v) => {
+            scan_expr(v, f)
+        }
         StmtKind::AskStmt(v) => {
             f.ask.get_or_insert(s.line);
             scan_expr(v, f);
@@ -198,14 +244,31 @@ fn scan_stmt(s: &Stmt, f: &mut Scan) {
             scan_expr(x, f);
             scan_expr(y, f);
         }
-        StmtKind::SetProp { thing, value, .. } => {
+        StmtKind::SetProp { prop, thing, value } => {
             f.game = true;
+            if *prop == Prop::Picture
+                && let ExprKind::Text(t) = &value.kind
+                && looks_like_picture_file(t)
+            {
+                f.file(FileKind::Picture, t, s.line);
+            }
             scan_expr(thing, f);
             scan_expr(value, f);
         }
         StmtKind::Background(v) | StmtKind::RemoveThing(v) => {
             f.game = true;
             scan_expr(v, f);
+        }
+        StmtKind::PlaySound(source) => {
+            f.play.get_or_insert((s.line, "play"));
+            f.source(FileKind::Sound, source, s.line);
+        }
+        StmtKind::PlayMusic(source) => {
+            f.play.get_or_insert((s.line, "play"));
+            f.source(FileKind::Sound, source, s.line);
+        }
+        StmtKind::StopMusic => {
+            f.play.get_or_insert((s.line, "stop music"));
         }
         StmtKind::Event { body, .. } => {
             f.game = true;
@@ -252,6 +315,17 @@ fn scan_expr(e: &Expr, f: &mut Scan) {
             }
             if let Some(t) = text {
                 scan_expr(t, f);
+            }
+        }
+        ExprKind::Picture { source, size, at } => {
+            f.game = true;
+            f.source(FileKind::Picture, source, e.line);
+            if let Some(s) = size {
+                scan_expr(s, f);
+            }
+            if let Some((x, y)) = at {
+                scan_expr(x, f);
+                scan_expr(y, f);
             }
         }
         ExprKind::Prop { thing, .. } => {
@@ -366,7 +440,9 @@ impl Checker {
                 }
                 push_unique(&mut scope.known, name);
             }
-            StmtKind::Print(v) | StmtKind::AskStmt(v) | StmtKind::Wait(v) => self.expr(v, scope)?,
+            StmtKind::Print(v) | StmtKind::AskStmt(v) | StmtKind::Wait(v) | StmtKind::PictureLine(v) => {
+                self.expr(v, scope)?
+            }
             StmtKind::If {
                 branches,
                 else_body,
@@ -462,7 +538,29 @@ impl Checker {
                 self.expr(x, scope)?;
                 self.expr(y, scope)?;
             }
-            StmtKind::SetProp { thing, value, .. } => {
+            StmtKind::PlaySound(source) => self.sound(source, false, line)?,
+            StmtKind::PlayMusic(source) => self.sound(source, true, line)?,
+            StmtKind::StopMusic => {}
+            StmtKind::SetProp { prop, thing, value } => {
+                if *prop == Prop::Picture
+                    && let ExprKind::Text(t) = &value.kind
+                    && looks_like_picture_file(t)
+                {
+                    self.file_type(&AssetSource::File(t.clone()), false, line)?;
+                }
+                if *prop == Prop::Picture
+                    && let ExprKind::Name(word) = &value.kind
+                    && self.word(word).is_none()
+                    && !scope.known.contains(word)
+                    && BUILTIN_PICTURES.contains(&word.as_str())
+                {
+                    let shape = match &thing.kind {
+                        ExprKind::Name(n) => n.as_str(),
+                        _ => "shape",
+                    };
+                    let message = PICTURE_NEEDS_QUOTES.replace("{shape}", shape).replace("{word}", word);
+                    return Err(MonsoonError::new(line, message));
+                }
                 self.expr(thing, scope)?;
                 self.expr(value, scope)?;
             }
@@ -622,8 +720,73 @@ impl Checker {
                     self.expr(t, scope)?;
                 }
             }
+            ExprKind::Picture { source, size, at } => {
+                self.picture(source, line)?;
+                if let Some(s) = size {
+                    self.expr(s, scope)?;
+                }
+                if let Some((x, y)) = at {
+                    self.expr(x, scope)?;
+                    self.expr(y, scope)?;
+                }
+            }
             ExprKind::Prop { thing, .. } => self.expr(thing, scope)?,
         }
         Ok(())
+    }
+
+    /// A file must have the right extension; a built-in name must be in the table.
+    fn file_type(&self, source: &AssetSource, sound: bool, line: usize) -> Result<(), MonsoonError> {
+        if let AssetSource::File(file) = source {
+            // A built-in name written in quotes has no extension to check.
+            if !sound && !file.contains('.') && BUILTIN_PICTURES.contains(&file.as_str()) {
+                return Err(MonsoonError::new(line, PICTURE_QUOTED.replace("{word}", file)));
+            }
+            let lower = file.to_lowercase();
+            if sound && !(lower.ends_with(".wav") || lower.ends_with(".ogg")) {
+                return Err(MonsoonError::new(line, SOUND_TYPE.replace("{file}", file)));
+            }
+            if !sound && !lower.ends_with(".png") {
+                return Err(MonsoonError::new(line, PICTURE_TYPE.replace("{file}", file)));
+            }
+        }
+        Ok(())
+    }
+
+    fn picture(&self, source: &AssetSource, line: usize) -> Result<(), MonsoonError> {
+        if let AssetSource::BuiltIn(word) = source
+            && !BUILTIN_PICTURES.contains(&word.as_str())
+        {
+            let message = match closest_word(word, BUILTIN_PICTURES) {
+                Some(s) => PICTURE_UNKNOWN_HINT.replace("{suggestion}", s),
+                None => PICTURE_UNKNOWN.to_string(),
+            };
+            return Err(MonsoonError::new(line, message.replace("{word}", word)));
+        }
+        self.file_type(source, false, line)
+    }
+
+    fn sound(&self, source: &AssetSource, music: bool, line: usize) -> Result<(), MonsoonError> {
+        if let AssetSource::BuiltIn(word) = source {
+            if music {
+                return Err(MonsoonError::new(line, MUSIC_NONE));
+            }
+            if !BUILTIN_SOUNDS.contains(&word.as_str()) {
+                let message = match closest_word(word, BUILTIN_SOUNDS) {
+                    Some(s) => SOUND_UNKNOWN_HINT.replace("{suggestion}", s),
+                    None => SOUND_UNKNOWN.to_string(),
+                };
+                return Err(MonsoonError::new(line, message.replace("{word}", word)));
+            }
+        }
+        // Music has no built-in names, so only a sound can be a built-in one in quotes.
+        if !music
+            && let AssetSource::File(file) = source
+            && !file.contains('.')
+            && BUILTIN_SOUNDS.contains(&file.as_str())
+        {
+            return Err(MonsoonError::new(line, SOUND_QUOTED.replace("{word}", file)));
+        }
+        self.file_type(source, true, line)
     }
 }

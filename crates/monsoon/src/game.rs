@@ -3,9 +3,10 @@
 //! It never reads the clock, files or the terminal. Time comes only from each frame's
 //! `dt`, and randomness only from the boxed `random`.
 
+use crate::assets::AssetNames;
 use crate::ast::Key;
 use crate::bytecode::{Other, Program, Trigger};
-use crate::engine::{DrawItem, Engine};
+use crate::engine::{DrawItem, Engine, SoundCmd};
 use crate::errors::{MonsoonError, format_error};
 use crate::host::Host;
 use crate::value::Value;
@@ -83,6 +84,8 @@ pub struct FrameOutput {
     pub draw: Vec<DrawItem>,
     /// Only the lines printed in this frame.
     pub printed: Vec<String>,
+    /// The sound commands for this frame, already limited (see `Engine::take_sounds`).
+    pub sounds: Vec<SoundCmd>,
     pub state: GameState,
 }
 
@@ -148,10 +151,15 @@ pub struct Game<'p> {
 
 impl<'p> Game<'p> {
     pub fn new(program: &'p Program, random: Box<dyn FnMut() -> f64>) -> Game<'p> {
+        Game::with_names(program, AssetNames::builtin(), random)
+    }
+
+    /// A game that knows these picture and sound names (the built-ins plus the program's own files).
+    pub fn with_names(program: &'p Program, names: AssetNames, random: Box<dyn FnMut() -> f64>) -> Game<'p> {
         Game {
             program,
             vm: Vm::new(program),
-            engine: Engine::new(),
+            engine: Engine::with_names(names),
             random,
             clock: 0.0,
             runs: vec![Run { id: 0, event: None, wake: 0.0 }],
@@ -175,10 +183,11 @@ impl<'p> Game<'p> {
     /// Runs one screen frame.
     pub fn frame(&mut self, input: &FrameInput) -> FrameOutput {
         if let Some((draw, state)) = &self.frozen {
-            return FrameOutput { draw: draw.clone(), printed: Vec::new(), state: state.clone() };
+            return FrameOutput { draw: draw.clone(), printed: Vec::new(), sounds: Vec::new(), state: state.clone() };
         }
         let dt = if input.dt.is_nan() { 0.0 } else { input.dt.clamp(0.0, MAX_DT) };
         self.clock += dt;
+        self.engine.tick(dt);
         let mut printed = Vec::new();
 
         if self.events_started {
@@ -202,12 +211,17 @@ impl<'p> Game<'p> {
         self.log.retain(|(at, _)| clock - at < MESSAGE_SECONDS);
         let extra = self.log.len().saturating_sub(MESSAGE_LINES);
         self.log.drain(..extra);
+        // A game that stops or fails goes quiet.
+        if matches!(state, GameState::Stopped | GameState::Failed(_)) {
+            self.engine.queue_sound(SoundCmd::StopMusic);
+        }
+        let sounds = self.engine.take_sounds();
         let draw = self.build_draw(&state);
         // Only a stopped or failed game freezes; a finished one keeps fading its lines.
         if matches!(state, GameState::Stopped | GameState::Failed(_)) {
             self.frozen = Some((draw.clone(), state.clone()));
         }
-        FrameOutput { draw, printed, state }
+        FrameOutput { draw, printed, sounds, state }
     }
 
     /// Step 3: start the event blocks whose trigger has happened.

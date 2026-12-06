@@ -3,15 +3,17 @@
 //! Everything is laid out in view pixels (640 x 480) and scaled to the window
 //! with black bars around it. This is the only file that talks to macroquad.
 
+use crate::assets::Rgba;
 use crate::ast::Key;
-use crate::engine::{Colour, DrawItem, COLUMNS, ROWS, TILE};
+use crate::engine::{Colour, DrawItem, SoundCmd, COLUMNS, MAX_SOUNDS, ROWS, TILE};
 use crate::errors::{NO_WINDOW, WORKER_PANIC};
-use crate::game::{FixedStep, FrameInput, FrameOutput, STEPS_PER_SECOND};
+use crate::game::{FixedStep, FrameInput, FrameOutput, GameState, STEPS_PER_SECOND};
 use crate::terminal::write_stderr;
 use macroquad::prelude::*;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
+use monsoon_sound::{AudioContext, PlaySoundParams, Sound};
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread::JoinHandle;
 
@@ -87,8 +89,146 @@ fn message_box(text: &str, lb: &Letterbox) {
     }
 }
 
+/// The size a picture is drawn at: as big as fits inside a square box of
+/// `side`, keeping its shape. Whole pixels, so the edges stay crisp.
+pub fn fit_in_box(width: f32, height: f32, side: f32) -> (f32, f32) {
+    let longest = width.max(height).max(1.0);
+    let scale = side / longest;
+    ((width * scale).round().max(1.0), (height * scale).round().max(1.0))
+}
+
+/// Draws a picture centred on (cx, cy), fitted inside a box of `side` window pixels.
+fn draw_picture(texture: &Texture2D, cx: f32, cy: f32, side: f32, flip: bool) {
+    let (w, h) = fit_in_box(texture.width(), texture.height(), side);
+    draw_texture_ex(
+        texture,
+        (cx - w / 2.0).round(),
+        (cy - h / 2.0).round(),
+        WHITE,
+        DrawTextureParams { dest_size: Some(vec2(w, h)), flip_x: flip, ..Default::default() },
+    );
+}
+
+/// The sound commands of several game steps, as one frame's worth: at most 8
+/// plays, the same sound at most once, and only the last music command.
+pub fn merge_sounds(steps: &[Vec<SoundCmd>]) -> Vec<SoundCmd> {
+    let all: Vec<SoundCmd> = steps.iter().flatten().copied().collect();
+    let last_music = all.iter().rposition(|c| !matches!(c, SoundCmd::Play(_)));
+    let mut out: Vec<SoundCmd> = Vec::new();
+    let mut plays = 0;
+    for (i, cmd) in all.iter().enumerate() {
+        match cmd {
+            SoundCmd::Play(_) => {
+                if plays < MAX_SOUNDS && !out.contains(cmd) {
+                    plays += 1;
+                    out.push(*cmd);
+                }
+            }
+            _ if Some(i) == last_music => out.push(*cmd),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// What the speakers should do for one frame's sound commands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SoundAction {
+    Play(usize),
+    StopMusic,
+    StartMusic(usize),
+}
+
+/// Turns sound commands into actions, remembering the music that is playing in
+/// `music`. Asking for the music that already plays does nothing, so a `forever`
+/// loop with `play music` does not restart the song every frame.
+pub fn plan_sounds(music: &mut Option<usize>, cmds: &[SoundCmd]) -> Vec<SoundAction> {
+    let mut out = Vec::new();
+    for cmd in cmds {
+        match *cmd {
+            SoundCmd::Play(id) => out.push(SoundAction::Play(id.0 as usize)),
+            SoundCmd::Music(id) => {
+                let id = id.0 as usize;
+                if *music == Some(id) {
+                    continue;
+                }
+                if music.take().is_some() {
+                    out.push(SoundAction::StopMusic);
+                }
+                out.push(SoundAction::StartMusic(id));
+                *music = Some(id);
+            }
+            SoundCmd::StopMusic => {
+                if music.take().is_some() {
+                    out.push(SoundAction::StopMusic);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The speakers: each sound is loaded the first time it is needed, and one
+/// piece of music plays at a time.
+struct Speakers {
+    ctx: AudioContext,
+    files: Vec<Vec<u8>>,
+    loaded: Vec<Option<Sound>>,
+    music: Option<usize>,
+}
+
+/// The sound with this id, loading it the first time.
+fn load_sound<'a>(ctx: &AudioContext, files: &[Vec<u8>], loaded: &'a mut [Option<Sound>], id: usize) -> Option<&'a Sound> {
+    let file = files.get(id)?;
+    let slot = loaded.get_mut(id)?;
+    Some(slot.get_or_insert_with(|| Sound::load(ctx, file)))
+}
+
+impl Speakers {
+    fn new(files: Vec<Vec<u8>>) -> Speakers {
+        let loaded = files.iter().map(|_| None).collect();
+        Speakers { ctx: AudioContext::new(), files, loaded, music: None }
+    }
+
+    fn stop_music(&mut self) {
+        if let Some(id) = self.music.take()
+            && let Some(Some(sound)) = self.loaded.get(id)
+        {
+            sound.stop(&self.ctx);
+        }
+    }
+
+    fn act(&mut self, cmds: &[SoundCmd]) {
+        // `plan_sounds` has already updated `self.music`, so stopping goes by the
+        // sound that was playing before this frame's commands.
+        let mut playing = self.music;
+        for action in plan_sounds(&mut self.music, cmds) {
+            match action {
+                SoundAction::Play(id) => {
+                    if let Some(sound) = load_sound(&self.ctx, &self.files, &mut self.loaded, id) {
+                        sound.play(&self.ctx, PlaySoundParams { looped: false, volume: 1.0 });
+                    }
+                }
+                SoundAction::StopMusic => {
+                    if let Some(id) = playing.take()
+                        && let Some(Some(sound)) = self.loaded.get(id)
+                    {
+                        sound.stop(&self.ctx);
+                    }
+                }
+                SoundAction::StartMusic(id) => {
+                    if let Some(sound) = load_sound(&self.ctx, &self.files, &mut self.loaded, id) {
+                        sound.play(&self.ctx, PlaySoundParams { looped: true, volume: 1.0 });
+                    }
+                    playing = Some(id);
+                }
+            }
+        }
+    }
+}
+
 /// Draws one frame's draw list. Outside the view stays black.
-pub fn render(items: &[DrawItem], lb: &Letterbox) {
+pub fn render(items: &[DrawItem], lb: &Letterbox, textures: &[Texture2D]) {
     clear_background(BLACK);
     let s = lb.scale;
     for item in items {
@@ -105,6 +245,11 @@ pub fn render(items: &[DrawItem], lb: &Letterbox) {
             }
             DrawItem::Text { x, y, height, colour: c, text } => {
                 centred_text(text, lb.left + *x as f32 * s, lb.top + *y as f32 * s, *height as f32 * s, colour(*c));
+            }
+            DrawItem::Picture { x, y, side, picture, flip } => {
+                if let Some(texture) = textures.get(picture.0 as usize) {
+                    draw_picture(texture, lb.left + *x as f32 * s, lb.top + *y as f32 * s, *side as f32 * s, *flip);
+                }
             }
             DrawItem::Messages(lines) => {
                 let font_size = 16.0 * s;
@@ -129,7 +274,7 @@ pub fn render(items: &[DrawItem], lb: &Letterbox) {
 /// What the worker (which runs the game) tells the window.
 pub enum ToWindow {
     /// Open the window with this title.
-    Open { title: String },
+    Open { title: String, pictures: Vec<Rgba>, sounds: Vec<Vec<u8>> },
     /// One frame to show.
     Frame(FrameOutput),
     /// The worker is finished with this exit code.
@@ -230,6 +375,8 @@ fn broke(rendered: &Cell<bool>, to_worker: &Sender<FromWindow>, worker: &Worker)
 /// The game itself runs on the worker, which answers each frame sent to it.
 pub fn open(
     title: String,
+    pictures: Vec<Rgba>,
+    sounds: Vec<Vec<u8>>,
     to_worker: Sender<FromWindow>,
     from_worker: Receiver<ToWindow>,
     worker: JoinHandle<i32>,
@@ -259,6 +406,16 @@ pub fn open(
                 let mut stepper = FixedStep::new();
                 let mut pending_clicks: Vec<(f64, f64)> = Vec::new();
                 let mut last: Option<FrameOutput> = None;
+                // One texture per picture, crisp when scaled up.
+                let textures: Vec<Texture2D> = pictures
+                    .iter()
+                    .map(|p| {
+                        let texture = Texture2D::from_rgba8(p.width as u16, p.height as u16, &p.pixels);
+                        texture.set_filter(FilterMode::Nearest);
+                        texture
+                    })
+                    .collect();
+                let mut speakers = Speakers::new(sounds);
                 loop {
                     let step = catch_unwind(AssertUnwindSafe(|| {
                         if is_key_pressed(KeyCode::Escape) || is_quit_requested() {
@@ -276,9 +433,12 @@ pub fn open(
                         broke(&rendered, &to_worker, &worker)
                     };
                     let Some((lb, due, keys)) = step else {
+                        speakers.stop_music();
                         let _ = to_worker.send(FromWindow::Quit);
                         finish(&worker);
                     };
+                    // The sounds of every step in this frame, not only the last.
+                    let mut step_sounds: Vec<Vec<SoundCmd>> = Vec::new();
                     for i in 0..due {
                         let input = FrameInput {
                             dt: 1.0 / STEPS_PER_SECOND,
@@ -290,12 +450,21 @@ pub fn open(
                             finish(&worker);
                         }
                         match from_worker.recv() {
-                            Ok(ToWindow::Frame(output)) => last = Some(output),
+                            Ok(ToWindow::Frame(mut output)) => {
+                                step_sounds.push(std::mem::take(&mut output.sounds));
+                                last = Some(output);
+                            }
                             _ => finish(&worker),
                         }
                     }
+                    if due > 0 {
+                        speakers.act(&merge_sounds(&step_sounds));
+                    }
                     if let Some(output) = &last {
-                        if catch_unwind(AssertUnwindSafe(|| render(&output.draw, &lb))).is_err() {
+                        if matches!(output.state, GameState::Stopped | GameState::Failed(_)) {
+                            speakers.stop_music();
+                        }
+                        if catch_unwind(AssertUnwindSafe(|| render(&output.draw, &lb, &textures))).is_err() {
                             broke(&rendered, &to_worker, &worker);
                         }
                         rendered.set(true);
@@ -319,6 +488,49 @@ pub fn open(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_fits_inside_its_box_keeping_its_shape() {
+        assert_eq!(fit_in_box(16.0, 16.0, 32.0), (32.0, 32.0));
+        assert_eq!(fit_in_box(32.0, 16.0, 64.0), (64.0, 32.0));
+        assert_eq!(fit_in_box(10.0, 40.0, 20.0), (5.0, 20.0));
+        assert_eq!(fit_in_box(0.0, 0.0, 20.0).0, 1.0);
+    }
+
+    #[test]
+    fn sounds_from_every_step_are_kept_within_the_limits() {
+        use crate::assets::SoundId;
+        let (a, b, c) = (SoundCmd::Play(SoundId(1)), SoundCmd::Play(SoundId(2)), SoundCmd::Play(SoundId(3)));
+        let steps = vec![vec![a], vec![b, a], vec![c]];
+        assert_eq!(merge_sounds(&steps), vec![a, b, c]);
+        let many: Vec<Vec<SoundCmd>> = (0..12).map(|i| vec![SoundCmd::Play(SoundId(i))]).collect();
+        assert_eq!(merge_sounds(&many).len(), 8);
+        let m1 = SoundCmd::Music(SoundId(5));
+        let m2 = SoundCmd::Music(SoundId(6));
+        assert_eq!(merge_sounds(&[vec![m1], vec![a, SoundCmd::StopMusic], vec![m2]]), vec![a, m2]);
+        assert_eq!(merge_sounds(&[vec![m1, SoundCmd::StopMusic]]), vec![SoundCmd::StopMusic]);
+        assert!(merge_sounds(&[]).is_empty());
+    }
+
+    #[test]
+    fn music_already_playing_is_not_restarted() {
+        use crate::assets::SoundId;
+        let (a, b) = (SoundId(1), SoundId(2));
+        let mut music = None;
+        assert_eq!(plan_sounds(&mut music, &[SoundCmd::Music(a)]), vec![SoundAction::StartMusic(1)]);
+        assert_eq!(plan_sounds(&mut music, &[SoundCmd::Music(a)]), vec![]);
+        assert_eq!(plan_sounds(&mut music, &[SoundCmd::Music(a), SoundCmd::Play(b)]), vec![SoundAction::Play(2)]);
+        assert_eq!(
+            plan_sounds(&mut music, &[SoundCmd::Music(b)]),
+            vec![SoundAction::StopMusic, SoundAction::StartMusic(2)]
+        );
+        assert_eq!(plan_sounds(&mut music, &[SoundCmd::StopMusic]), vec![SoundAction::StopMusic]);
+        assert_eq!(plan_sounds(&mut music, &[SoundCmd::Music(b)]), vec![SoundAction::StartMusic(2)]);
+        assert_eq!(
+            plan_sounds(&mut music, &[SoundCmd::StopMusic, SoundCmd::Music(b)]),
+            vec![SoundAction::StopMusic, SoundAction::StartMusic(2)]
+        );
+    }
 
     #[test]
     fn the_view_scales_by_whole_numbers_and_is_centred() {
