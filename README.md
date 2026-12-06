@@ -32,13 +32,21 @@ On Windows, paste this into PowerShell:
 irm https://raw.githubusercontent.com/Sambit1110/monsoon/main/install.ps1 | iex
 ```
 
-Now `monsoon` works from any folder:
+### Your first program
 
-```bash
-monsoon run examples/hello.mon
+Open a new terminal (so it picks up the new `monsoon` command). In any text editor, make a file called `hello.mon` that contains this one line:
+
+```
+print "Hello, world!"
 ```
 
-More programs to try are in [`examples/`](examples). To find mistakes in a program without running it:
+Then run it from the folder where you saved it:
+
+```bash
+monsoon run hello.mon
+```
+
+More programs to try are in the [`examples/`](https://github.com/Sambit1110/monsoon/tree/main/examples) folder on GitHub. Copy one into a file, or clone the repo. To find mistakes in a program without running it:
 
 ```bash
 monsoon check examples/quiz.mon
