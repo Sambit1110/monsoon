@@ -278,6 +278,24 @@ fn keys_held_through_a_box_are_swallowed() {
 }
 
 #[test]
+fn a_key_released_during_a_box_fires_on_the_next_tap() {
+    // Left is held as the box goes up, let go while it is up, then tapped once after it closes.
+    // Whenever the box went up in left's repeat timing, the tap fires `when left key` at once.
+    let src = talk_src(OLD_MAN, "when left key\n    print \"left\"\nwhen space key\n    say \"Hi\"\n");
+    let p = build(&src);
+    for held in 1..=4 {
+        let mut g = start(&p);
+        for _ in 0..held {
+            frame(&mut g, &[Key::Left]);
+        }
+        assert!(speech(&frame(&mut g, &[Key::Left, Key::Space])).is_some());
+        frame(&mut g, &[]);
+        assert_eq!(speech(&click(&mut g, &[])), None);
+        assert_eq!(frame(&mut g, &[Key::Left]).printed, ["left"], "after holding left {held} frames");
+    }
+}
+
+#[test]
 fn a_click_closes_a_speech_box() {
     let p = build(&talk_src(OLD_MAN, HELLO_BYE));
     let mut g = start(&p);

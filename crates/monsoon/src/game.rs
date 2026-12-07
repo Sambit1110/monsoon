@@ -228,6 +228,9 @@ impl<'p> Game<'p> {
             return FrameOutput { draw: draw.clone(), printed: Vec::new(), sounds: Vec::new(), state: state.clone() };
         }
         let mut printed = Vec::new();
+        // A key let go forgets its repeat time, even in a frame that fires no events (a box is
+        // up, or just closed), so its next press fires at once.
+        self.held.retain(|(k, _)| input.keys_down.contains(k));
         self.swallowed.retain(|k| input.keys_down.contains(k));
         let space_now = input.keys_down.contains(&Key::Space) && !self.swallowed.contains(&Key::Space);
         let space_pressed = space_now && !self.space_before;
