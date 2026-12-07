@@ -44,7 +44,7 @@
     "game-words": {
       "comment": "GAME_WORDS in tokens.rs. New game words go here.",
       "name": "support.function.monsoon",
-      "match": "(?i)\\b(?:circle|square|text|size|background|move|left|right|up|down|hide|when|key|touches|edge|clicked|every|forever|picture|play|sound|music|world|area|solid|ground|camera|moves|follows|chases|wanders|stops|speed|that|on|screen)\\b"
+      "match": "(?i)\\b(?:circle|square|text|size|background|move|left|right|up|down|hide|when|key|touches|edge|clicked|every|forever|picture|play|sound|music|world|area|solid|ground|camera|moves|follows|chases|wanders|stops|speed|that|on|screen|go|enters)\\b"
     },
     "colours": {
       "comment": "COLOURS in tokens.rs.",

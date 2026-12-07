@@ -7,7 +7,7 @@ use crate::ast::{
 };
 use crate::bytecode::{FileKind, FileUse};
 use crate::errors::{
-    ADD_GROUP_ONLY, AREA_AND_WORLD, AREA_TWICE, ASK_IN_GAME, DOOR_ALONE, DOOR_MANY, EVENT_NESTED, EVENT_SUBJECT, GAMES_ONLY, GROUP_SET, LEGEND_CHAR, LEGEND_MISSING,
+    ADD_GROUP_ONLY, AREA_AND_WORLD, AREA_TWICE, AREA_UNKNOWN, AREA_UNKNOWN_HINT, AREAS_NONE, ASK_IN_GAME, DOOR_ALONE, DOOR_MANY, EVENT_NESTED, EVENT_SUBJECT, GAMES_ONLY, GROUP_SET, LEGEND_CHAR, LEGEND_MISSING,
     LEGEND_NEEDS_PICTURE, LEGEND_NO_MAP, LEGEND_TWICE, MUSIC_NONE, MonsoonError, THAT_NOT_GROUP, THAT_OUTSIDE, PICTURE_TYPE, PICTURE_QUOTED, PICTURE_NEEDS_QUOTES, SOUND_QUOTED,
     PICTURE_UNKNOWN, PICTURE_UNKNOWN_HINT, SOUND_TYPE, SOUND_UNKNOWN, SOUND_UNKNOWN_HINT,
 };
@@ -143,6 +143,7 @@ pub fn check(program: Program, source: &str) -> Result<CheckedProgram, MonsoonEr
         globals,
         top_names,
         legend_names: program.legend.iter().map(|l| l.name.clone()).collect(),
+        areas: program.maps.iter().filter_map(|m| m.name.clone()).collect(),
         lines,
     };
     c.legend(&program.legend, &program.maps)?;
@@ -337,6 +338,7 @@ fn scan_stmt(s: &Stmt, f: &mut Scan) {
             f.group_word.get_or_insert((s.line, "camera"));
             scan_expr(target, f);
         }
+        StmtKind::GoTo(_) => f.game = true,
         StmtKind::Ground(source) => {
             f.game = true;
             f.source(FileKind::Picture, source, s.line);
@@ -427,6 +429,8 @@ struct Checker {
     top_names: Vec<String>,
     /// Names the legend makes into groups.
     legend_names: Vec<String>,
+    /// The `area` names, in written order (empty for a `world` or no map).
+    areas: Vec<String>,
     lines: Vec<String>,
 }
 
@@ -509,6 +513,28 @@ impl Checker {
         first.or_else(|| door_error(maps)).map_or(Ok(()), Err)
     }
 
+    /// An area name after `go to` or `enters`: the program must have areas, and know this one.
+    fn area(&self, name: &str, word: &str, line: usize) -> Result<(), MonsoonError> {
+        if self.areas.is_empty() {
+            return Err(MonsoonError::new(line, AREAS_NONE.replace("{word}", word)));
+        }
+        if self.areas.iter().any(|a| a == name) {
+            return Ok(());
+        }
+        let names: Vec<&str> = self.areas.iter().map(String::as_str).collect();
+        let message = AREA_UNKNOWN.replace("{name}", name);
+        Err(match closest_word(name, &names) {
+            Some(s) => {
+                let hint = AREA_UNKNOWN_HINT.replace("{name}", name).replace("{suggestion}", s);
+                match self.line_with(line, name, s) {
+                    Some(t) => MonsoonError::with_try(line, hint, t),
+                    None => MonsoonError::new(line, hint),
+                }
+            }
+            None => MonsoonError::new(line, message),
+        })
+    }
+
     /// A name from the legend is a group, so nothing else can be stored in it.
     fn not_group(&self, name: &str, line: usize) -> Result<(), MonsoonError> {
         if self.legend_names.iter().any(|n| n == name) {
@@ -574,6 +600,10 @@ impl Checker {
                 }
             }
             EventTrigger::Clicked(thing) => subjects.push(thing),
+            EventTrigger::Enters { thing, area } => {
+                self.area(area, "enters", line)?;
+                subjects.push(thing);
+            }
             EventTrigger::Key(_) | EventTrigger::Every(_) | EventTrigger::Forever => {}
         }
         for name in subjects.iter() {
@@ -762,6 +792,7 @@ impl Checker {
             }
             StmtKind::CameraFollows(target) => self.expr(target, scope)?,
             StmtKind::Ground(source) => self.picture(source, line)?,
+            StmtKind::GoTo(name) => self.area(name, "go to", line)?,
             // Top-level events are handled in `run`; one reaching here is inside a block.
             StmtKind::Event { .. } => return Err(MonsoonError::new(line, EVENT_NESTED)),
         }

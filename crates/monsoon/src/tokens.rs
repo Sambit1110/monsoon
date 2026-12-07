@@ -65,6 +65,8 @@ pub const GAME_WORDS: &[&str] = &[
     "that",
     "on",
     "screen",
+    "go",
+    "enters",
 ];
 
 /// Every Monsoon word other than the game words and colours.

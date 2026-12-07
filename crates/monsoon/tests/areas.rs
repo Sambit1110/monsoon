@@ -1,8 +1,10 @@
 //! Area maps and door digits: reading and checking.
 
 use monsoon::{
+    ast::Key,
     bytecode::Door,
     compile::compile,
+    engine::AreaId,
     game::{FrameInput, Game},
 };
 
@@ -175,4 +177,197 @@ fn area_name_is_not_a_variable() {
         printed.extend(g.frame(&FrameInput { dt: 0.01, keys_down: vec![], clicks: vec![] }).printed);
     }
     assert_eq!(printed, ["5"]);
+}
+
+// ---- `go to` and `when … enters` ----
+
+/// Runs one frame, giving back what it printed.
+fn frame(g: &mut Game, dt: f64, keys: &[Key]) -> Vec<String> {
+    let out = g.frame(&FrameInput { dt, keys_down: keys.to_vec(), clicks: vec![] });
+    assert!(!matches!(out.state, monsoon::game::GameState::Failed(_)), "{:?}", out.state);
+    out.printed
+}
+
+fn frames(g: &mut Game, n: usize, dt: f64, keys: &[Key]) -> Vec<String> {
+    (0..n).flat_map(|_| frame(g, dt, keys)).collect()
+}
+
+fn hero_at(g: &Game) -> (f64, f64) {
+    let e = g.engine();
+    let h = e.hero().expect("a hero");
+    (e.thing(h).x, e.thing(h).y)
+}
+
+const CAVE: AreaId = AreaId(1);
+
+#[test]
+fn go_to_arrives_on_the_start_tile() {
+    let src = format!(
+        "{LEGEND}hero moves with arrow keys\n{TWO}every 1 second\n    go to cave\n"
+    );
+    let p = compile(&src).unwrap();
+    let mut g = Game::new(&p, Box::new(|| 0.0));
+    frames(&mut g, 40, 0.1, &[]);
+    assert_eq!(g.engine().area(), CAVE);
+    assert_eq!(hero_at(&g), (6.0, 2.0));
+}
+
+#[test]
+fn go_to_without_a_start_uses_the_first_door() {
+    let src = format!(
+        "{LEGEND}hero moves with arrow keys\narea village\n    TTTTTT\n    T.@.1T\n    TTTTTT\narea cave\n    RRRRR\n    R1..R\n    RRRRR\nevery 1 second\n    go to cave\n"
+    );
+    let p = compile(&src).unwrap();
+    let mut g = Game::new(&p, Box::new(|| 0.0));
+    frames(&mut g, 40, 0.1, &[]);
+    assert_eq!(g.engine().area(), CAVE);
+    assert_eq!(hero_at(&g), (3.0, 2.0));
+}
+
+#[test]
+fn go_to_with_neither_keeps_the_place() {
+    let src = format!(
+        "{LEGEND}hero moves with arrow keys\narea village\n    TTTTTT\n    T.@..T\n    TTTTTT\narea wide\n    ......\n    ......\n    ......\nevery 1 second\n    go to wide\n"
+    );
+    let p = compile(&src).unwrap();
+    let mut g = Game::new(&p, Box::new(|| 0.0));
+    frames(&mut g, 40, 0.1, &[]);
+    assert_eq!(g.engine().area(), CAVE);
+    assert_eq!(hero_at(&g), (3.0, 2.0));
+}
+
+#[test]
+fn go_to_without_a_hero_only_changes_the_area() {
+    let src = format!("{LEGEND}{TWO}every 1 second\n    go to cave\n");
+    let p = compile(&src).unwrap();
+    let mut g = Game::new(&p, Box::new(|| 0.0));
+    let before = hero_at_any(&g);
+    frames(&mut g, 40, 0.1, &[]);
+    assert_eq!(g.engine().area(), CAVE);
+    assert!(g.engine().hero().is_none());
+    assert_eq!(hero_at_any(&g), before);
+}
+
+/// The place of the first thing made (the `@` tile), hero or not.
+fn hero_at_any(g: &Game) -> (f64, f64) {
+    let t = g.engine().thing(monsoon::engine::ThingId(0));
+    (t.x, t.y)
+}
+
+const ENTERS: &str = "hero moves with arrow keys
+when g key
+    go to cave
+when hero enters cave
+    print \"cave\"
+    print that hero
+when slime enters cave
+    print \"slime\"
+";
+
+#[test]
+fn enters_runs_on_each_arrival() {
+    let src = format!("{LEGEND}{ENTERS}{TWO}");
+    let p = compile(&src).unwrap();
+    let mut g = Game::new(&p, Box::new(|| 0.0));
+    // Not at the start.
+    assert!(frames(&mut g, 5, 0.1, &[]).is_empty());
+    // By a door: walk right until the hero is in the cave.
+    let mut printed = Vec::new();
+    for _ in 0..600 {
+        if g.engine().area() == CAVE {
+            break;
+        }
+        printed.extend(frame(&mut g, 0.05, &[Key::Right]));
+    }
+    assert_eq!(g.engine().area(), CAVE);
+    printed.extend(frames(&mut g, 3, 0.05, &[]));
+    assert_eq!(printed, ["cave", "the hero"]);
+    // By `go to`.
+    let mut printed = frame(&mut g, 0.05, &[Key::Letter('g')]);
+    printed.extend(frames(&mut g, 3, 0.05, &[]));
+    assert_eq!(printed, ["cave", "the hero"]);
+}
+
+#[test]
+fn enters_from_go_to_runs_in_the_same_step() {
+    let src = format!(
+        "{LEGEND}hero moves with arrow keys\n{TWO}every 1 second\n    go to cave\n    print \"after\"\nwhen hero enters cave\n    print \"entered\"\n"
+    );
+    let p = compile(&src).unwrap();
+    let mut g = Game::new(&p, Box::new(|| 0.0));
+    for _ in 0..40 {
+        let printed = frame(&mut g, 0.1, &[]);
+        if !printed.is_empty() {
+            assert_eq!(printed, ["after", "entered"]);
+            return;
+        }
+    }
+    panic!("nothing was printed");
+}
+
+#[test]
+fn enters_for_another_subject_never_runs() {
+    let src = format!(
+        "{LEGEND}hero moves with arrow keys\n{TWO}every 1 second\n    go to cave\nwhen slime enters cave\n    print \"slime\"\n"
+    );
+    let p = compile(&src).unwrap();
+    let mut g = Game::new(&p, Box::new(|| 0.0));
+    assert!(frames(&mut g, 40, 0.1, &[]).is_empty());
+}
+
+fn full_err(src: &str) -> (usize, String, Option<String>) {
+    let e = compile(src).err().expect("should not compile");
+    (e.line, e.message, e.try_instead)
+}
+
+#[test]
+fn go_and_enters_messages() {
+    let base = with_legend(TWO);
+    let n = base.lines().count() + 1;
+    let go = "A `go` line looks like `go to cave`.";
+    assert_eq!(full_err(&format!("{base}go cave\n")), (n, go.into(), None));
+    assert_eq!(full_err(&format!("{base}go to\n")), (n, go.into(), None));
+    assert_eq!(
+        full_err(&format!("{base}go to cvae\n")),
+        (
+            n,
+            "There is no area called `cvae`. Did you mean `cave`?".into(),
+            Some("go to cave".into())
+        )
+    );
+    assert_eq!(
+        full_err(&format!("{base}go to mine\n")),
+        (n, "There is no area called `mine`.".into(), None)
+    );
+    let enters = "An `enters` line looks like `when hero enters cave`.";
+    assert_eq!(full_err(&format!("{base}when hero enters\n    print 1\n")), (n, enters.into(), None));
+    assert_eq!(
+        full_err(&format!("{base}when hero enters mine\n    print 1\n")),
+        (n, "There is no area called `mine`.".into(), None)
+    );
+    assert_eq!(
+        full_err(&format!("{base}when hero enters cvae\n    print 1\n")),
+        (
+            n,
+            "There is no area called `cvae`. Did you mean `cave`?".into(),
+            Some("when hero enters cave".into())
+        )
+    );
+}
+
+#[test]
+fn go_to_needs_areas() {
+    let m = |w: &str| format!("`{w}` works with `area` maps, like `area village`, but this program has none.");
+    assert_eq!(full_err("T is tree\nworld\n    T\ngo to cave\n"), (4, m("go to"), None));
+    assert_eq!(full_err("go to cave\n"), (1, m("go to"), None));
+    assert_eq!(
+        full_err("@ is hero, picture knight\nworld\n    @\nwhen hero enters cave\n    print 1\n"),
+        (4, m("enters"), None)
+    );
+}
+
+#[test]
+fn to_blocks_still_parse() {
+    let (shown, _) = common::run_src("to greet with name\n    print name\ngreet with \"Mira\"\n", &[]);
+    assert_eq!(shown, ["Mira"]);
 }

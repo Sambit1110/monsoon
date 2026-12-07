@@ -136,6 +136,8 @@ pub enum EventTrigger {
     Key(Key),
     Touches { thing: String, other: EventOther },
     Clicked(String),
+    /// `when hero enters cave`: the subject and the area name.
+    Enters { thing: String, area: String },
     Every(f64),
     Forever,
 }
@@ -261,6 +263,8 @@ pub enum StmtKind {
     CameraFollows(Expr),
     /// `ground grass` or `ground "sand.png"`: the picture tiled under the whole world.
     Ground(AssetSource),
+    /// `go to cave`: the area name.
+    GoTo(String),
     PlaySound(AssetSource),
     PlayMusic(AssetSource),
     StopMusic,

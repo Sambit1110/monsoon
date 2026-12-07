@@ -111,6 +111,8 @@ pub enum Op {
     Background,
     /// `ground`: the constant is the picture's name or file.
     Ground(u32),
+    /// `go to cave`: the area's index.
+    GoTo(u32),
     /// Pops y, x, size; the constant is the picture's name or file; pushes the picture.
     MakePicture(u32, bool),
     /// `play sound`: the constant is the sound's name or file.
@@ -147,6 +149,8 @@ pub enum Trigger {
     Key(crate::ast::Key),
     Touches { thing: u32, other: Other },
     Clicked(u32),
+    /// `when hero enters cave`: the subject's global slot and the area's index.
+    Enters { thing: u32, area: u32 },
     Every(f64),
     Forever,
 }
@@ -288,6 +292,9 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
                     })
                 }),
                 EventTrigger::Clicked(thing) => slot(thing).map(|t| Trigger::Clicked(t as u32)),
+                EventTrigger::Enters { thing, area } => slot(thing).zip(area_index(checked, area)).map(
+                    |(t, a)| Trigger::Enters { thing: t as u32, area: a },
+                ),
                 EventTrigger::Every(n) => Some(Trigger::Every(*n)),
                 EventTrigger::Forever => Some(Trigger::Forever),
             };
@@ -310,7 +317,7 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
                     }
                     v
                 }
-                EventTrigger::Clicked(thing) => vec![thing.clone()],
+                EventTrigger::Clicked(thing) | EventTrigger::Enters { thing, .. } => vec![thing.clone()],
                 _ => Vec::new(),
             };
             c.statements(body);
@@ -412,6 +419,11 @@ fn build_world(checked: &CheckedProgram, failed: &mut bool) -> Option<World> {
     Some(World { areas, groups })
 }
 
+/// The index of the `area` with this name (the order the areas are written in).
+fn area_index(checked: &CheckedProgram, name: &str) -> Option<u32> {
+    checked.maps.iter().position(|m| m.name.as_deref() == Some(name)).map(|i| i as u32)
+}
+
 /// The listing's header line for an event block.
 fn event_header(trigger: &EventTrigger) -> String {
     match trigger {
@@ -431,6 +443,7 @@ fn event_header(trigger: &EventTrigger) -> String {
             EventOther::Thing(o) => format!("when {thing} touches {o}"),
         },
         EventTrigger::Clicked(thing) => format!("when {thing} is clicked"),
+        EventTrigger::Enters { thing, area } => format!("when {thing} enters {area}"),
         EventTrigger::Every(n) => {
             let shown = format_value(&Value::Number(*n));
             let unit = if *n == 1.0 { "second" } else { "seconds" };
@@ -718,6 +731,12 @@ impl<'a> Compiler<'a> {
                 let c = self.source_constant(source);
                 self.emit(Op::Ground(c), line);
             }
+            StmtKind::GoTo(name) => match area_index(self.checked, name) {
+                Some(a) => {
+                    self.emit(Op::GoTo(a), line);
+                }
+                None => self.failed = true,
+            },
             StmtKind::PlaySound(source) => {
                 let c = self.source_constant(source);
                 self.emit(Op::PlaySound(c), line);
@@ -1078,6 +1097,7 @@ fn op_text(program: &Program, chunk: &Chunk, op: &Op) -> String {
         Op::CameraFollows => "camera follows".into(),
         Op::Background => "background".into(),
         Op::Ground(c) => format!("ground {}", constant_text(chunk, *c)),
+        Op::GoTo(a) => format!("go to area {a}"),
         Op::MakePicture(c, on) => format!("make picture {}{}", constant_text(chunk, *c), if *on { " on screen" } else { "" }),
         Op::PlaySound(c) => format!("play sound {}", constant_text(chunk, *c)),
         Op::PlayMusic(c) => format!("play music {}", constant_text(chunk, *c)),

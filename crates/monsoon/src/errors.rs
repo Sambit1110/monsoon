@@ -48,6 +48,11 @@ pub const COLOUR_UNKNOWN: &str = "`{word}` isn't a colour Monsoon knows. Colours
 pub const KEY_NAMES: &str =
     "Keys for `when` are left, right, up, down, space, or one letter, like `when a key`.";
 pub const WHEN_SHAPE: &str = "A `when` line looks like `when left key`, `when ball touches edge`, `when ball touches player` or `when ball is clicked`.";
+pub const GO_SHAPE: &str = "A `go` line looks like `go to cave`.";
+pub const ENTERS_SHAPE: &str = "An `enters` line looks like `when hero enters cave`.";
+pub const AREA_UNKNOWN: &str = "There is no area called `{name}`.";
+pub const AREA_UNKNOWN_HINT: &str = "There is no area called `{name}`. Did you mean `{suggestion}`?";
+pub const AREAS_NONE: &str = "`{word}` works with `area` maps, like `area village`, but this program has none.";
 pub const EVERY_NUMBER: &str = "`every` needs a plain number of seconds, like `every 2 seconds`.";
 pub const EVERY_POSITIVE: &str = "`every` needs a number of seconds more than 0.";
 pub const HIDE_NOT_YET: &str = "`hide` isn't part of Monsoon games yet. To take a shape off the screen, use `remove` with its name, like `remove ball`.";

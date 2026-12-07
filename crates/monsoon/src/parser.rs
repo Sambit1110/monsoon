@@ -4,7 +4,7 @@ use crate::assets::BUILTIN_PICTURES;
 use crate::ast::*;
 use crate::engine::ShapeKind;
 use crate::errors::{
-    ADD_GROUP_ONLY, CAMERA_SHAPE, COLOUR_UNKNOWN, EVENT_NESTED, EVERY_NUMBER, EVERY_POSITIVE, GROUND_WHAT, HIDE_NOT_YET, ON_SCREEN,
+    ADD_GROUP_ONLY, CAMERA_SHAPE, COLOUR_UNKNOWN, ENTERS_SHAPE, EVENT_NESTED, GO_SHAPE, EVERY_NUMBER, EVERY_POSITIVE, GROUND_WHAT, HIDE_NOT_YET, ON_SCREEN,
     KEY_NAMES, LEGEND_KEYWORD, LEGEND_SHAPE, MOVES_WITH, MonsoonError, PICTURE_COLOUR, PICTURE_WHAT, PLAY_WHAT, TOO_BIG,
     THAT_NOT_GROUP, WHEN_SHAPE,
 };
@@ -455,6 +455,13 @@ impl Parser<'_> {
                 self.next();
                 StmtKind::Ground(self.asset_source(line, GROUND_WHAT)?)
             }
+            "go" => {
+                self.next();
+                if !self.eat_word("to") || self.peek().kind != TokenKind::Name {
+                    return Err(MonsoonError::new(line, GO_SHAPE));
+                }
+                StmtKind::GoTo(self.next().value)
+            }
             "hide" => return Err(MonsoonError::new(line, HIDE_NOT_YET)),
             "when" => return self.when(depth),
             "every" => return self.every(depth),
@@ -596,6 +603,7 @@ impl Parser<'_> {
         let skip_article = article(self.peek())
             && self.peek_at(1).kind == TokenKind::Name
             && (is_word(self.peek_at(2), "touches")
+                || is_word(self.peek_at(2), "enters")
                 || (is_word(self.peek_at(2), "is") && is_word(self.peek_at(3), "clicked")));
         if skip_article {
             self.next();
@@ -641,6 +649,18 @@ impl Parser<'_> {
             EventTrigger::Touches {
                 thing: first.value,
                 other,
+            }
+        } else if first.kind == TokenKind::Name && is_word(&second, "enters") {
+            let third = self.peek_at(2).clone();
+            if third.kind != TokenKind::Name {
+                return Err(MonsoonError::new(line, ENTERS_SHAPE));
+            }
+            self.next();
+            self.next();
+            self.next();
+            EventTrigger::Enters {
+                thing: first.value,
+                area: third.value,
             }
         } else if first.kind == TokenKind::Name
             && is_word(&second, "is")

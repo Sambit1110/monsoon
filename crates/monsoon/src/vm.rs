@@ -587,6 +587,10 @@ impl<'p> Vm<'p> {
                 let stage = host.stage().ok_or_else(|| self.bug())?;
                 ops::set_ground(stage, &name, line)?;
             }
+            Op::GoTo(a) => {
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                stage.go_to(crate::engine::AreaId(*a));
+            }
             Op::MakePicture(c, on_screen) => {
                 let y = self.pop()?;
                 let x = self.pop()?;

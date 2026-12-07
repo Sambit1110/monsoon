@@ -213,8 +213,7 @@ impl<'p> Game<'p> {
         if !matches!(ended, Some(GameState::Stopped | GameState::Failed(_))) {
             self.engine.update(dt, &input.keys_down, &mut *self.random);
             self.engine.check_doors();
-            // `when … enters` will start from these; for now they are dropped.
-            self.engine.take_arrivals();
+            self.start_enters();
         }
         if ended.is_none() && self.events_started {
             self.check_touches();
@@ -275,7 +274,7 @@ impl<'p> Game<'p> {
                     due
                 }
                 Trigger::Forever => true,
-                Trigger::Touches { .. } => false,
+                Trigger::Touches { .. } | Trigger::Enters { .. } => false,
             };
             if fire {
                 self.start(i);
@@ -351,6 +350,8 @@ impl<'p> Game<'p> {
                 random: &mut *self.random,
             };
             let step = self.vm.run_task(id, &mut host, BUDGET);
+            // A `go to` in this step starts its `enters` runs now, after the runs already here.
+            self.start_enters();
             if let Step::Error(e) = step {
                 return Some(GameState::Failed(e));
             }
@@ -385,6 +386,26 @@ impl<'p> Game<'p> {
             i += 1;
         }
         None
+    }
+
+    /// Starts each `enters` event for the arrivals since the last call: when its subject stands
+    /// for the hero carried into its area. Before events begin there is nothing to start.
+    fn start_enters(&mut self) {
+        let arrivals = self.engine.take_arrivals();
+        if !self.events_started {
+            return;
+        }
+        let program = self.program;
+        for (area, hero) in arrivals {
+            for i in 0..program.events.len() {
+                let Trigger::Enters { thing, area: want } = &program.events[i].trigger else {
+                    continue;
+                };
+                if *want == area.0 && self.sides(*thing).contains(&hero) {
+                    self.start_pair(i, (hero, None));
+                }
+            }
+        }
     }
 
     /// Step 5: start each `touches` event for every pair that has just begun to touch.
