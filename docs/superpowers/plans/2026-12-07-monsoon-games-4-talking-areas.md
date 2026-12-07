@@ -62,7 +62,7 @@
 | Drawing, clicks | Things in the current area, plus every `on screen` thing (which belongs to no area). |
 | Touching | Two things touch only if both are in the current area. `touches edge` uses the current area's edges. |
 | Behaviours | Only things in the current area move. Things in other areas wait where they are, and their wander timers don't run. |
-| Groups | `members(group)` gives the group's members in the current area only. So group commands, group properties, `GROUP_MANY` and `GROUP_EMPTY`, events and the camera only see the current area. |
+| Groups | `members(group)` gives the group's members in the current area only. So group commands, group properties, `GROUP_MANY` and `GROUP_EMPTY`, events and the camera only see the current area. Exceptions: behaviour and speed (R5), and setting size, colour, text or picture on a group, reach its members in every area; `move`, `move … to`, setting `x of` / `y of`, and `remove` stay in the current area. Reading a group property with none here but some in another area gives `GROUP_NOT_HERE`. (Amended by the final review, ruling R15.) |
 | Things in names | A thing held in a name can still be moved, changed or removed from any area. It moves against its own area's solid things and edges. |
 | Made in code | `circle`, `square`, `text`, `picture` and `add … at` make the thing in the current area, unless it is `on screen`. |
 | Solid look-up | The solid grid is keyed by `(area, column, row)`. |
@@ -77,7 +77,7 @@
 | Beside a door | The first free tile of the side the hero faces, then right, left, down, up (the facing side is not tried twice). (Amended by the final review, ruling R13: the plan first said right, left, down, up.) A tile is free if it is inside the area, no solid thing's box overlaps it, and it isn't a door. If none is free, the hero arrives on the door itself, and the "just entered" rule stops it bouncing back. |
 | `go to NAME` | The hero arrives on the area's start tile. Without one, they arrive beside its first door in reading order. Without either, they keep their `x, y`, kept inside the new area. `go to` the current area also travels. |
 | Arriving | The area becomes current, then the hero is placed exactly (a jump, which keeps their facing), and `when … enters NAME` blocks start. |
-| `when X enters NAME` | Starts on each arrival in area `NAME` when `X` stands for the hero carried (the thing itself, or a group it belongs to). `that X` is the hero. It doesn't start at the beginning of the game. A run started during the task step runs in that same step, after the runs already in the list. Otherwise it first runs in the next frame. |
+| `when X enters NAME` | Starts on each arrival in area `NAME` when `X` stands for the hero carried (the thing itself, or a group it belongs to). `that X` is the hero. It doesn't start at the beginning of the game. A run started during the task step runs in that same step, after the runs already in the list, unless an `enters` run has already finished in that step: then it first runs in the next frame, so two areas whose `enters` blocks `go to` each other hop once a frame. Otherwise it first runs in the next frame. (Amended by the final review, rulings R11 and R16.) |
 | Per-pair rule | `enters` and `talks to` runs follow step 3's rule: at most one run at a time per pair. |
 
 **Talking**
@@ -110,7 +110,7 @@
 | Name | Text |
 |---|---|
 | `AREA_AND_WORLD` | ``"A program uses one `world` or several `area` maps, not both."`` (on the line of whichever comes second) |
-| `AREA_NAME` | ``"`area` needs a name, like `area village`."`` (any left-edge line whose first word is exactly `area` but that isn't `area NAME`; `area² = 4` keeps its current message, and `areas = 2` still runs) |
+| `AREA_NAME` | ``"`area` needs a name, like `area village`."`` (any left-edge line whose first word is exactly `area` but that isn't `area NAME`, bare `area` and `area 5` included; `area` followed by an operator, `=`, `[`, `(` or `.` isn't an area line and gets the usual Monsoon-word error; `area² = 4` keeps its current message, and `areas = 2` still runs) (Amended by the final review, rulings R14 and R17.) |
 | `AREA_TWICE` | ``"There is already an area called `{name}`, on line {line}."`` |
 | `AREA_EMPTY` | ``"An `area` needs rows of map under it, indented, like `    TTTT`."`` |
 | `DOOR_ALONE` | ``"Door `{d}` is only in area `{area}`. Put a `{d}` in one other area too, so the door leads somewhere."`` (on the digit's row line) |
@@ -134,6 +134,7 @@
 | Name | Text |
 |---|---|
 | `CHOOSE_LIST_SIZE` | ``"`choose` needs 2 to 6 choices, but the list has {n}."`` |
+| `GROUP_NOT_HERE` | ``"There are no {name} things in this area."`` (reading a group with none in the current area but some in another; `GROUP_EMPTY` stays for a group gone everywhere) (Added by the final review, ruling R15.) |
 
 ## Review Focus
 
@@ -270,7 +271,7 @@ Each line names an input class or failure mode that no task's own tests would ot
   - `Talk::is_up() -> bool` and `Talk::draw() -> Option<DrawItem>`.
   - The constants `SPEECH_BOX: (f64, f64, f64, f64)` and `pub fn choice_button(i: usize, n: usize) -> (f64, f64, f64, f64)`, as `(x, y, width, height)` from the pinned layout.
   - `Talk` remembers which keys were down when the box went up, so only a fresh press counts.
-- Produces (draw): `DrawItem::Speech { name: Option<String>, text: String }`. The window draws it in `SPEECH_BOX`: the name at the top left, then the text wrapped with the existing `wrap`, at most 4 lines, with `…` ending a cut line.
+- Produces (draw): `DrawItem::Speech { name: Option<String>, text: String }`. The window draws it in `SPEECH_BOX`: the name at the top left, then the text wrapped with the existing `wrap`, at most 4 lines, with `...` (three ASCII dots) ending a cut line, as on a cut choice button. (Amended by the final review: the plan first said `…`, which the default font may lack.)
 - Produces (engine): `facing` is kept as pinned.
 - The driver follows the pinned freezing and frame order, and swallows held keys when the box closes. A `talks to` firing starts with `start_pair(i, (a, Some(b)))`. `Talk::say` gets the keys held in the frame the box goes up, so the press that started the talk can't close it.
 
