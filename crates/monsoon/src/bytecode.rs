@@ -105,6 +105,10 @@ pub enum Op {
     That(u8),
     /// `add coin at 7, 2`: pops y, x, then the group.
     AddToGroup,
+    /// `camera follows hero`: pops a shape or group.
+    CameraFollows,
+    /// Fixes the shape on top of the stack to the screen.
+    OnScreen,
     /// Pops a colour.
     Background,
     /// `ground`: the constant is the picture's name or file.
@@ -708,6 +712,10 @@ impl<'a> Compiler<'a> {
                 };
                 self.emit(Op::Behave(code), line);
             }
+            StmtKind::CameraFollows(e) => {
+                self.expr(e);
+                self.emit(Op::CameraFollows, line);
+            }
             StmtKind::RemoveThing(e) => {
                 self.expr(e);
                 self.emit(Op::RemoveThing, line);
@@ -859,6 +867,7 @@ impl<'a> Compiler<'a> {
                 size,
                 at,
                 text,
+                on_screen,
             } => {
                 let colour = colour.as_deref().unwrap_or("white");
                 let c = self.constant(Value::Text(colour.into()));
@@ -885,8 +894,11 @@ impl<'a> Compiler<'a> {
                     }
                 }
                 self.emit(Op::MakeShape(*shape), line);
+                if *on_screen {
+                    self.emit(Op::OnScreen, line);
+                }
             }
-            ExprKind::Picture { source, size, at } => {
+            ExprKind::Picture { source, size, at, on_screen } => {
                 match size {
                     Some(s) => self.expr(s),
                     None => self.default_number(1.0, line),
@@ -903,6 +915,9 @@ impl<'a> Compiler<'a> {
                 }
                 let c = self.source_constant(source);
                 self.emit(Op::MakePicture(c), line);
+                if *on_screen {
+                    self.emit(Op::OnScreen, line);
+                }
             }
             ExprKind::Prop { prop, thing } => {
                 self.expr(thing);
@@ -1031,6 +1046,8 @@ fn op_text(program: &Program, chunk: &Chunk, op: &Op) -> String {
         ),
         Op::That(side) => format!("that (side {side})"),
         Op::AddToGroup => "add to group".into(),
+        Op::CameraFollows => "camera follows".into(),
+        Op::OnScreen => "on screen".into(),
         Op::Background => "background".into(),
         Op::Ground(c) => format!("ground {}", constant_text(chunk, *c)),
         Op::MakePicture(c) => format!("make picture {}", constant_text(chunk, *c)),

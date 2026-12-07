@@ -255,6 +255,10 @@ pub struct Engine {
     /// The animation clock, in seconds of game time.
     clock: f64,
     sounds: Vec<SoundCmd>,
+    /// The thing the camera follows, if any.
+    camera_target: Option<Target>,
+    /// The camera offset in tiles; the last one worked out, kept when the target is gone.
+    camera: std::cell::Cell<(f64, f64)>,
 }
 
 impl Default for Engine {
@@ -280,6 +284,8 @@ impl Engine {
             cells: Vec::new(),
             background: Colour::Black, names, clock: 0.0,
             sounds: Vec::new(),
+            camera_target: None,
+            camera: std::cell::Cell::new((0.0, 0.0)),
         }
     }
 
@@ -327,6 +333,31 @@ impl Engine {
     /// Sets the size of the world, in tiles.
     pub fn set_world(&mut self, width: u32, height: u32) {
         self.world = Some((width, height));
+    }
+
+    /// Makes the camera follow a thing (or the only member of a group), or stop following.
+    pub fn set_camera(&mut self, target: Option<Target>) {
+        self.camera_target = target;
+        self.camera();
+    }
+
+    /// The camera offset in tiles: how far the view's top-left corner is from the world's. The
+    /// view's centre is the target's centre, kept inside the world; a world smaller than the view
+    /// on an axis does not scroll on it. A target that is gone keeps the last offset.
+    pub fn camera(&self) -> (f64, f64) {
+        let target = self.camera_target.and_then(|target| match target {
+            Target::Thing(id) => Some(id),
+            Target::Group(g) => match self.members(g).as_slice() {
+                [only] => Some(*only),
+                _ => None,
+            },
+        });
+        if let Some(t) = target.map(|id| self.thing(id)).filter(|t| !t.removed) {
+            let (width, height) = self.world_size();
+            let axis = |at: f64, view: f64, world: f64| (at - 0.5 - view / 2.0).clamp(0.0, (world - view).max(0.0));
+            self.camera.set((axis(t.x, COLUMNS, width), axis(t.y, ROWS, height)));
+        }
+        self.camera.get()
     }
 
     /// The world's width and height in tiles (the screen's, when the program has no map).
@@ -821,7 +852,7 @@ impl Engine {
     /// Do two shapes overlap? Just meeting does not count; removed shapes never touch.
     pub fn touching(&self, a: ThingId, b: ThingId) -> bool {
         let (a, b) = (self.thing(a), self.thing(b));
-        if a.removed || b.removed {
+        if a.removed || b.removed || a.on_screen || b.on_screen {
             return false;
         }
         let circle = |t: &Thing| t.kind == ShapeKind::Circle;
@@ -851,15 +882,21 @@ impl Engine {
         t.x - w <= 0.5 || t.x + w >= width + 0.5 || t.y - h <= 0.5 || t.y + h >= height + 0.5
     }
 
-    /// The last-made shape under a point in view pixels, if any.
+    /// The last-made shape under a point in view pixels, if any. Things on the screen are checked
+    /// first, then the world's things, which the camera has moved.
     pub fn hit(&self, px: f64, py: f64) -> Option<ThingId> {
-        let (x, y) = (px / TILE + 0.5, py / TILE + 0.5);
-        self.things
-            .iter()
-            .enumerate()
-            .rev()
-            .find(|(_, t)| !t.removed && covers(t, x, y))
-            .map(|(i, _)| ThingId(i as u32))
+        let (cx, cy) = self.camera();
+        let screen = (px / TILE + 0.5, py / TILE + 0.5);
+        let world = (screen.0 + cx, screen.1 + cy);
+        let find = |on_screen: bool, (x, y): (f64, f64)| {
+            self.things
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, t)| !t.removed && t.on_screen == on_screen && covers(t, x, y))
+                .map(|(i, _)| ThingId(i as u32))
+        };
+        find(true, screen).or_else(|| find(false, world))
     }
 
     /// What to draw: `Clear`, the ground, the solid things, the other world things, then the things
@@ -868,30 +905,35 @@ impl Engine {
         let mut items = vec![DrawItem::Clear(self.background)];
         if let Some(picture) = self.ground {
             let (w, h) = self.world_size();
-            items.push(DrawItem::Ground { picture, x: 0.0, y: 0.0, columns: w as u32, rows: h as u32 });
+            let (cx, cy) = self.camera();
+            items.push(DrawItem::Ground { picture, x: -cx * TILE, y: -cy * TILE, columns: w as u32, rows: h as u32 });
         }
+        let camera = self.camera();
         let live = |t: &&Thing| !t.removed;
         let passes: [&dyn Fn(&Thing) -> bool; 3] =
             [&|t| !t.on_screen && t.solid, &|t| !t.on_screen && !t.solid, &|t| t.on_screen];
         for pass in passes {
             for t in self.things.iter().filter(live).filter(|t| pass(t)) {
-                if !self.in_view(t) {
+                // Things on the screen are not moved by the camera.
+                let (cx, cy) = if t.on_screen { (0.0, 0.0) } else { camera };
+                if !Self::in_view(t, cx, cy) {
                     continue;
                 }
-                self.draw_thing(t, &mut items);
+                self.draw_thing(t, cx, cy, &mut items);
             }
         }
         items
     }
 
-    /// Does a thing's box overlap the view, widened by a tile on every side?
-    fn in_view(&self, t: &Thing) -> bool {
+    /// Does a thing's box overlap the view (at camera offset `cx, cy`), widened by a tile on every side?
+    fn in_view(t: &Thing, cx: f64, cy: f64) -> bool {
         let (w, h) = t.half_extent();
-        t.x + w > 0.5 - 1.0 && t.x - w < COLUMNS + 0.5 + 1.0 && t.y + h > 0.5 - 1.0 && t.y - h < ROWS + 0.5 + 1.0
+        let (x, y) = (t.x - cx, t.y - cy);
+        x + w > 0.5 - 1.0 && x - w < COLUMNS + 0.5 + 1.0 && y + h > 0.5 - 1.0 && y - h < ROWS + 0.5 + 1.0
     }
 
-    fn draw_thing(&self, t: &Thing, items: &mut Vec<DrawItem>) {
-        let (x, y) = ((t.x - 0.5) * TILE, (t.y - 0.5) * TILE);
+    fn draw_thing(&self, t: &Thing, cx: f64, cy: f64, items: &mut Vec<DrawItem>) {
+        let (x, y) = ((t.x - 0.5 - cx) * TILE, (t.y - 0.5 - cy) * TILE);
         let colour = t.colour;
         if let Some(picture) = t.picture {
             let animated = self.animated(Some(picture));

@@ -333,6 +333,10 @@ fn scan_stmt(s: &Stmt, f: &mut Scan) {
             scan_expr(x, f);
             scan_expr(y, f);
         }
+        StmtKind::CameraFollows(target) => {
+            f.group_word.get_or_insert((s.line, "camera"));
+            scan_expr(target, f);
+        }
         StmtKind::Ground(source) => {
             f.game = true;
             f.source(FileKind::Picture, source, s.line);
@@ -395,7 +399,7 @@ fn scan_expr(e: &Expr, f: &mut Scan) {
                 scan_expr(t, f);
             }
         }
-        ExprKind::Picture { source, size, at } => {
+        ExprKind::Picture { source, size, at, .. } => {
             f.game = true;
             f.source(FileKind::Picture, source, e.line);
             if let Some(s) = size {
@@ -739,6 +743,7 @@ impl Checker {
                 self.expr(x, scope)?;
                 self.expr(y, scope)?;
             }
+            StmtKind::CameraFollows(target) => self.expr(target, scope)?,
             StmtKind::Ground(source) => self.picture(source, line)?,
             // Top-level events are handled in `run`; one reaching here is inside a block.
             StmtKind::Event { .. } => return Err(MonsoonError::new(line, EVENT_NESTED)),
@@ -895,7 +900,7 @@ impl Checker {
                     self.expr(t, scope)?;
                 }
             }
-            ExprKind::Picture { source, size, at } => {
+            ExprKind::Picture { source, size, at, .. } => {
                 self.picture(source, line)?;
                 if let Some(s) = size {
                     self.expr(s, scope)?;

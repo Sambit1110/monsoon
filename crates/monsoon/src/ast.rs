@@ -83,12 +83,16 @@ pub enum ExprKind {
         size: Option<Box<Expr>>,
         at: Option<(Box<Expr>, Box<Expr>)>,
         text: Option<Box<Expr>>,
+        /// Fixed to the screen instead of the world.
+        on_screen: bool,
     },
     /// `picture knight` or `picture "hero.png"`, with the options the student gave.
     Picture {
         source: AssetSource,
         size: Option<Box<Expr>>,
         at: Option<(Box<Expr>, Box<Expr>)>,
+        /// Fixed to the screen instead of the world.
+        on_screen: bool,
     },
     /// `that coin`: the thing of that group a `when` block is about.
     That(String),
@@ -253,6 +257,8 @@ pub enum StmtKind {
         behaviour: BehaviourSyntax,
     },
     Background(Expr),
+    /// `camera follows hero`.
+    CameraFollows(Expr),
     /// `ground grass` or `ground "sand.png"`: the picture tiled under the whole world.
     Ground(AssetSource),
     PlaySound(AssetSource),

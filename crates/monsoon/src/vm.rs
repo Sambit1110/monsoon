@@ -569,6 +569,17 @@ impl<'p> Vm<'p> {
                 let stage = host.stage().ok_or_else(|| self.bug())?;
                 ops::add_to_group(stage, &group, &x, &y, line)?;
             }
+            Op::CameraFollows => {
+                let target = self.pop()?;
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                ops::camera_follows(stage, &target, line)?;
+            }
+            Op::OnScreen => {
+                let thing = self.pop()?;
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                ops::fix_to_screen(stage, &thing, line)?;
+                self.push(thing);
+            }
             Op::Background => {
                 let v = self.pop()?;
                 let colour = ops::colour_for(&v, line)?;

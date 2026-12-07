@@ -4,7 +4,7 @@ use crate::assets::BUILTIN_PICTURES;
 use crate::ast::*;
 use crate::engine::ShapeKind;
 use crate::errors::{
-    ADD_GROUP_ONLY, COLOUR_UNKNOWN, EVENT_NESTED, EVERY_NUMBER, EVERY_POSITIVE, GROUND_WHAT, HIDE_NOT_YET,
+    ADD_GROUP_ONLY, CAMERA_SHAPE, COLOUR_UNKNOWN, EVENT_NESTED, EVERY_NUMBER, EVERY_POSITIVE, GROUND_WHAT, HIDE_NOT_YET, ON_SCREEN,
     KEY_NAMES, LEGEND_KEYWORD, LEGEND_SHAPE, MOVES_WITH, MonsoonError, PICTURE_COLOUR, PICTURE_WHAT, PLAY_WHAT, TOO_BIG,
     THAT_NOT_GROUP, WHEN_SHAPE,
 };
@@ -429,6 +429,13 @@ impl Parser<'_> {
             "background" => {
                 self.next();
                 StmtKind::Background(self.expr()?)
+            }
+            "camera" => {
+                self.next();
+                if !self.eat_word("follows") || self.at_line_end() {
+                    return Err(MonsoonError::new(line, CAMERA_SHAPE));
+                }
+                StmtKind::CameraFollows(self.additive()?)
             }
             "ground" => {
                 self.next();
@@ -1320,12 +1327,22 @@ impl Parser<'_> {
         }
     }
 
+    /// The `screen` after an `on` (the `on` is the next token).
+    fn on_screen(&mut self, line: usize) -> PResult<bool> {
+        self.next();
+        if !self.eat_word("screen") {
+            return Err(MonsoonError::new(line, ON_SCREEN));
+        }
+        Ok(true)
+    }
+
     /// The rest of a picture after `picture`: its source, then `size` and `at` in any order.
     fn picture(&mut self, line: usize) -> PResult<(ExprKind, usize)> {
         let source = self.asset_source(line, PICTURE_WHAT)?;
         let mut deepest = 0;
         let mut size = None;
         let mut at = None;
+        let mut on_screen = false;
         loop {
             let t = self.peek().clone();
             if t.kind != TokenKind::Word {
@@ -1349,11 +1366,13 @@ impl Parser<'_> {
                 let (y, yd) = self.additive_d()?;
                 deepest = deepest.max(xd).max(yd);
                 at = Some((bx(x), bx(y)));
+            } else if t.value == "on" && !on_screen {
+                on_screen = self.on_screen(t.line)?;
             } else {
                 break;
             }
         }
-        Ok((ExprKind::Picture { source, size, at }, deepest))
+        Ok((ExprKind::Picture { source, size, at, on_screen }, deepest))
     }
 
     /// The rest of a shape after `circle`, `square` or `text`: its text, then its options in any order.
@@ -1371,6 +1390,7 @@ impl Parser<'_> {
         let mut colour = None;
         let mut size = None;
         let mut at = None;
+        let mut on_screen = false;
         loop {
             let t = self.peek().clone();
             if t.kind == TokenKind::Name {
@@ -1398,6 +1418,8 @@ impl Parser<'_> {
                 let (y, yd) = self.additive_d()?;
                 deepest = deepest.max(xd).max(yd);
                 at = Some((bx(x), bx(y)));
+            } else if t.value == "on" && !on_screen {
+                on_screen = self.on_screen(t.line)?;
             } else {
                 break;
             }
@@ -1408,6 +1430,7 @@ impl Parser<'_> {
             size,
             at,
             text,
+            on_screen,
         };
         Ok((kind, deepest))
     }

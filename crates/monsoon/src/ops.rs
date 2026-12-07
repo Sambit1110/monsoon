@@ -679,6 +679,20 @@ pub fn behave(stage: &mut Engine, code: u8, thing: &Value, target: Option<&Value
     Ok(())
 }
 
+/// `camera follows hero`: the camera follows a thing, or the only member of a group.
+pub fn camera_follows(stage: &mut Engine, target: &Value, line: usize) -> Res<()> {
+    let id = shape_of("camera follows", target, stage, line)?;
+    stage.set_camera(Some(Target::Thing(id)));
+    Ok(())
+}
+
+/// Fixes a thing that was just made to the screen (`on screen`).
+pub fn fix_to_screen(stage: &mut Engine, thing: &Value, line: usize) -> Res<()> {
+    let id = shape_of("on screen", thing, stage, line)?;
+    stage.thing_mut(id).on_screen = true;
+    Ok(())
+}
+
 pub fn remove_shape(stage: &mut Engine, thing: &Value, line: usize) -> Res<()> {
     for id in shapes_of("remove", thing, stage, line)? {
         stage.remove(id);

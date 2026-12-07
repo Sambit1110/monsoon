@@ -112,5 +112,7 @@ pub const GROUND_WHAT: &str = "`ground` needs a picture name or a PNG file in qu
 pub const THAT_OUTSIDE: &str = "`that {name}` only works inside a `when` block about {article} {name}, like `when hero touches {article} {name}`.";
 pub const THAT_NOT_GROUP: &str = "`that` goes before a group from the map's legend, like `that coin`.";
 pub const ADD_GROUP_ONLY: &str = "`add … at` only works with a group from the map's legend, like `add coin at 7, 2`.";
+pub const CAMERA_SHAPE: &str = "A `camera` line looks like `camera follows hero`.";
+pub const ON_SCREEN: &str = "`on` is used as `on screen`, like `label = text \"Coins: 0\" on screen at 1, 1`.";
 pub const GROUP_MANY: &str = "{name} has {n} things in it. Inside a `when` block, use `that {name}`.";
 pub const GROUP_EMPTY: &str = "There are no {name} things left in the game.";

@@ -581,6 +581,7 @@ fn a_shape_takes_its_options_in_any_order() {
         size: Some(bx(n(2.0))),
         at: Some((bx(n(3.0)), bx(ex(ExprKind::Neg(bx(n(4.0))))))),
         text: None,
+        on_screen: false,
     };
     assert_eq!(value_of("ball = square green at 3, -4 size 2").kind, want);
     assert_eq!(value_of("ball = square size 2 at 3, -4 green").kind, want);
@@ -591,7 +592,8 @@ fn a_shape_takes_its_options_in_any_order() {
             colour: None,
             size: None,
             at: None,
-            text: None
+            text: None,
+            on_screen: false,
         }
     );
 }
@@ -611,6 +613,7 @@ fn text_shapes_put_their_words_first() {
             size: None,
             at: Some((bx(n(1.0)), bx(n(1.0)))),
             text: Some(bx(words)),
+            on_screen: false,
         }
     );
 }
@@ -785,5 +788,5 @@ fn picture_and_play_statements_parse() {
     assert_eq!(p.body[3].kind, StmtKind::Stop);
     assert!(matches!(p.body[4].kind, StmtKind::SetProp { prop: monsoon::ast::Prop::Picture, .. }));
     let StmtKind::Assign { value, .. } = &p.body[5].kind else { panic!() };
-    assert!(matches!(&value.kind, ExprKind::Picture { source: AssetSource::BuiltIn(n), size: Some(_), at: Some(_) } if n == "key"));
+    assert!(matches!(&value.kind, ExprKind::Picture { source: AssetSource::BuiltIn(n), size: Some(_), at: Some(_), on_screen: false } if n == "key"));
 }
