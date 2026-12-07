@@ -179,7 +179,7 @@ pub struct Program {
     pub is_game: bool,
     /// Every picture and sound file the program names, first use only, in source order.
     pub files: Vec<FileUse>,
-    /// The map under `world`, if the program has one.
+    /// The maps of a game with a `world` block or `area` blocks, if the program has any.
     pub world: Option<World>,
 }
 
@@ -200,7 +200,8 @@ pub struct AreaMap {
     pub height: u32,
     pub tiles: Vec<Tile>,
     pub doors: Vec<Door>,
-    /// The first `@` in reading order, if the map has one.
+    /// The start tile of an `area`: its first `@` in reading order, if it has one. Always
+    /// `None` for a `world`.
     pub start: Option<(u32, u32)>,
 }
 

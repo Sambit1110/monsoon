@@ -30,7 +30,8 @@ pub struct CheckedProgram {
     pub is_game: bool,
     /// Every picture and sound file named in quotes, first use only, in source order.
     pub files: Vec<FileUse>,
-    /// The map under `world`, if the program has one (already checked).
+    /// The `world` map (one) or the `area` maps, in written order; empty if there are none
+    /// (already checked).
     pub maps: Vec<WorldMap>,
     /// The legend lines, in source order (already checked).
     pub legend: Vec<Legend>,
