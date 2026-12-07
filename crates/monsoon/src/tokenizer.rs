@@ -118,14 +118,20 @@ fn empty_map(area: bool) -> &'static str {
     if area { AREA_EMPTY } else { MAP_EMPTY }
 }
 
-/// The name in an `area NAME` line, if the line's first word is exactly `area`. A line that
-/// starts with `area` but isn't `area` and one ordinary name is an error.
+/// The name in an `area NAME` line, if the line's first word is exactly `area` and a name-like
+/// word follows. A line like that which isn't `area` and one ordinary name is an error. When
+/// something else follows (`=`, `+`, a number, nothing), it isn't an area line: the parser gives
+/// the usual error for a Monsoon word.
 fn area_line(text: &str, line: usize) -> Result<Option<String>, MonsoonError> {
     let mut words = text.split_whitespace();
     if words.next() != Some("area") {
         return Ok(None);
     }
-    let name = words.next().map(str::to_ascii_lowercase);
+    let name_like = |w: &str| w.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_');
+    let name = match words.next() {
+        Some(w) if name_like(w) => Some(w.to_ascii_lowercase()),
+        _ => return Ok(None),
+    };
     let ordinary = |n: &str| {
         n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             && n.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
