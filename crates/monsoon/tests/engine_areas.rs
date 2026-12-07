@@ -129,6 +129,39 @@ fn door_arrival_does_not_bounce() {
 }
 
 #[test]
+fn walking_back_through_an_open_door_with_the_key_held_does_not_bounce() {
+    // Doors in open floor: the hero arrives on the side they face, so a held key walks them on,
+    // away from the door, not straight back onto it.
+    let p = build(
+        "hero moves with arrow keys
+area village
+    TTTTTTTTTT
+    T.@...1..T
+    TTTTTTTTTT
+area cave
+    RRRRRRRRR
+    R...1...R
+    RRRRRRRRR
+",
+    );
+    let mut g = start(&p);
+    hold_until(&mut g, &[Key::Right], CAVE);
+    let e = g.engine();
+    assert_eq!(pos(e, hero(e)), (6.0, 2.0));
+    let sounds = hold_until(&mut g, &[Key::Left], VILLAGE);
+    let e = g.engine();
+    assert_eq!(pos(e, hero(e)), (6.0, 2.0));
+    let mut played = sounds.len();
+    for _ in 0..120 {
+        played += step(&mut g, &[Key::Left]).sounds.len();
+    }
+    let e = g.engine();
+    assert_eq!(e.area(), VILLAGE);
+    assert_eq!(pos(e, hero(e)), (2.0, 2.0));
+    assert_eq!(played, 1, "the door sound plays once");
+}
+
+#[test]
 fn door_with_no_free_side_does_not_bounce() {
     let p = build(
         "hero moves with arrow keys
@@ -355,9 +388,10 @@ fn go_to_arrives_on_the_start_then_beside_the_first_door_then_in_place() {
     assert_eq!(e.hero(), Some(hero));
     e.go_to(b);
     assert_eq!((e.area(), pos(&e, hero), e.thing(hero).area), (b, (5.0, 3.0), b));
-    // The first door in reading order is door 1, at 4, 4.
+    // The first door in reading order is door 1, at 4, 4. The hero faces down (as things
+    // start), so they arrive below it.
     e.go_to(c);
-    assert_eq!((e.area(), pos(&e, hero)), (c, (5.0, 4.0)));
+    assert_eq!((e.area(), pos(&e, hero)), (c, (4.0, 5.0)));
     e.jump(hero, 7.0, 7.0);
     e.go_to(d);
     assert_eq!((e.area(), pos(&e, hero)), (d, (3.0, 3.0)));
@@ -373,22 +407,39 @@ fn go_to_arrives_on_the_start_then_beside_the_first_door_then_in_place() {
 }
 
 #[test]
-fn beside_prefers_right_left_down_up() {
+fn beside_falls_back_to_right_left_down_up() {
+    // Facing down tries down first, then right, left and up.
+    let size = (5, 5);
+    let f = Facing::Down;
+    let none = |_: u32, _: u32| false;
+    assert_eq!(beside((3, 3), size, f, &none), (3, 4));
+    let down = |x: u32, y: u32| (x, y) == (3, 4);
+    assert_eq!(beside((3, 3), size, f, &down), (4, 3));
+    let right = |x: u32, y: u32| (x, y) == (4, 3) || (x, y) == (3, 4);
+    assert_eq!(beside((3, 3), size, f, &right), (2, 3));
+    let sides = |x: u32, y: u32| (y == 3 && x != 3) || (x, y) == (3, 4);
+    assert_eq!(beside((3, 3), size, f, &sides), (3, 2));
+    let all = |x: u32, y: u32| (x, y) != (3, 3);
+    assert_eq!(beside((3, 3), size, f, &all), (3, 3));
+    // Outside the area is never free.
+    assert_eq!(beside((5, 5), size, f, &none), (4, 5));
+    assert_eq!(beside((1, 2), (1, 2), f, &none), (1, 1));
+    assert_eq!(beside((1, 1), (1, 1), f, &none), (1, 1));
+}
+
+#[test]
+fn beside_tries_the_facing_side_first() {
     let size = (5, 5);
     let none = |_: u32, _: u32| false;
-    assert_eq!(beside((3, 3), size, &none), (4, 3));
-    let right = |x: u32, y: u32| (x, y) == (4, 3);
-    assert_eq!(beside((3, 3), size, &right), (2, 3));
-    let sides = |x: u32, y: u32| y == 3 && x != 3;
-    assert_eq!(beside((3, 3), size, &sides), (3, 4));
-    let not_up = |x: u32, y: u32| (x, y) != (3, 2) && (x, y) != (3, 3);
-    assert_eq!(beside((3, 3), size, &not_up), (3, 2));
-    let all = |x: u32, y: u32| (x, y) != (3, 3);
-    assert_eq!(beside((3, 3), size, &all), (3, 3));
-    // Outside the area is never free.
-    assert_eq!(beside((5, 5), size, &none), (4, 5));
-    assert_eq!(beside((1, 1), (1, 2), &none), (1, 2));
-    assert_eq!(beside((1, 1), (1, 1), &none), (1, 1));
+    assert_eq!(beside((3, 3), size, Facing::Left, &none), (2, 3));
+    assert_eq!(beside((3, 3), size, Facing::Right, &none), (4, 3));
+    assert_eq!(beside((3, 3), size, Facing::Up, &none), (3, 2));
+    assert_eq!(beside((3, 3), size, Facing::Down, &none), (3, 4));
+    // A blocked facing side falls back to right, left, down, up, without trying it again.
+    let left = |x: u32, y: u32| (x, y) == (2, 3);
+    assert_eq!(beside((3, 3), size, Facing::Left, &left), (4, 3));
+    let up_right = |x: u32, y: u32| (x, y) == (3, 2) || (x, y) == (4, 3);
+    assert_eq!(beside((3, 3), size, Facing::Up, &up_right), (2, 3));
 }
 
 #[test]

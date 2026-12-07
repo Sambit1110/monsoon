@@ -74,7 +74,7 @@
 | What | Value |
 |---|---|
 | Through a door | After behaviours move, the hero travels when their centre has just entered a door's tile cell, that is `|hx − dx| < 0.5` and `|hy − dy| < 0.5` now, but not at the last check or arrival. The hero is carried to the same digit in the other area, onto the tile beside it. The built-in sound `door` plays. |
-| Beside a door | The first free tile of right, left, down, up. A tile is free if it is inside the area, no solid thing's box overlaps it, and it isn't a door. If none is free, the hero arrives on the door itself, and the "just entered" rule stops it bouncing back. |
+| Beside a door | The first free tile of the side the hero faces, then right, left, down, up (the facing side is not tried twice). (Amended by the final review, ruling R13: the plan first said right, left, down, up.) A tile is free if it is inside the area, no solid thing's box overlaps it, and it isn't a door. If none is free, the hero arrives on the door itself, and the "just entered" rule stops it bouncing back. |
 | `go to NAME` | The hero arrives on the area's start tile. Without one, they arrive beside its first door in reading order. Without either, they keep their `x, y`, kept inside the new area. `go to` the current area also travels. |
 | Arriving | The area becomes current, then the hero is placed exactly (a jump, which keeps their facing), and `when … enters NAME` blocks start. |
 | `when X enters NAME` | Starts on each arrival in area `NAME` when `X` stands for the hero carried (the thing itself, or a group it belongs to). `that X` is the hero. It doesn't start at the beginning of the game. A run started during the task step runs in that same step, after the runs already in the list. Otherwise it first runs in the next frame. |
@@ -202,7 +202,7 @@ Each line names an input class or failure mode that no task's own tests would ot
   - `Engine::take_arrivals() -> Vec<(AreaId, ThingId)>`: each arrival that carried a hero since the last call, in order.
   - `set_ground` sets the current area's ground.
 - Produces (areas.rs):
-  - `pub fn beside(door: (u32, u32), size: (u32, u32), blocked: &dyn Fn(u32, u32) -> bool) -> (u32, u32)`, where `blocked` is true for a tile with a solid thing or a door.
+  - `pub fn beside(door: (u32, u32), size: (u32, u32), facing: Facing, blocked: &dyn Fn(u32, u32) -> bool) -> (u32, u32)`, where `blocked` is true for a tile with a solid thing or a door. (`facing` added by the final review, ruling R13.)
   - `pub fn partner(doors: &[(AreaId, Door)], from: AreaId, digit: u8) -> Option<(AreaId, Door)>`.
 - `build_world` builds every area in written order. For each area it calls `add_area` and `set_area`, adds the tiles, doors and start, then `set_area(AreaId(0))`. Things made by the program then go into the current area as pinned.
 - `Game::frame` calls `engine.check_doors()` after behaviours (frame order 6). It keeps the arrivals for Task 3 to use; until then it drops them.

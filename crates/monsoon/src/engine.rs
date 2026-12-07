@@ -509,8 +509,8 @@ impl Engine {
         })
     }
 
-    /// The tile beside a door in an area, for this hero: tiles with a solid thing (other than
-    /// the hero) or a door are not free.
+    /// The tile beside a door in an area, for this hero, trying the side they face first: tiles
+    /// with a solid thing (other than the hero) or a door are not free.
     fn beside_door(&self, area: AreaId, door: (u32, u32), hero: ThingId) -> (u32, u32) {
         let size = self.areas[area.0 as usize].size.unwrap_or((COLUMNS as u32, ROWS as u32));
         let blocked = |x: u32, y: u32| {
@@ -524,7 +524,7 @@ impl Engine {
                     && (b.y - y as f64).abs() < b.hh + 0.5 - crate::moving::EPS
             })
         };
-        crate::areas::beside(door, size, &blocked)
+        crate::areas::beside(door, size, self.thing(hero).facing, &blocked)
     }
 
     /// The hero arrives in an area: it becomes current, then the hero is placed exactly there
