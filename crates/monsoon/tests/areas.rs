@@ -371,3 +371,30 @@ fn to_blocks_still_parse() {
     let (shown, _) = common::run_src("to greet with name\n    print name\ngreet with \"Mira\"\n", &[]);
     assert_eq!(shown, ["Mira"]);
 }
+
+#[test]
+fn enters_accepts_an_article() {
+    let src = format!(
+        "{LEGEND}hero moves with arrow keys\nwhen g key\n    go to cave\nwhen a hero enters cave\n    print \"entered\"\n{TWO}"
+    );
+    let p = compile(&src).unwrap();
+    let mut g = Game::new(&p, Box::new(|| 0.0));
+    assert!(frames(&mut g, 3, 0.1, &[]).is_empty());
+    let mut printed = frame(&mut g, 0.1, &[Key::Letter('g')]);
+    printed.extend(frames(&mut g, 3, 0.1, &[]));
+    assert_eq!(printed, ["entered"]);
+}
+
+#[test]
+fn a_top_level_go_to_runs_no_enters() {
+    let src = format!(
+        "{LEGEND}hero moves with arrow keys\ngo to cave\nwhen g key\n    go to cave\nwhen hero enters cave\n    print \"entered\"\n{TWO}"
+    );
+    let p = compile(&src).unwrap();
+    let mut g = Game::new(&p, Box::new(|| 0.0));
+    assert!(frames(&mut g, 5, 0.1, &[]).is_empty());
+    assert_eq!(g.engine().area(), CAVE);
+    let mut printed = frame(&mut g, 0.1, &[Key::Letter('g')]);
+    printed.extend(frames(&mut g, 3, 0.1, &[]));
+    assert_eq!(printed, ["entered"]);
+}
