@@ -1,8 +1,8 @@
 //! The instructions the VM runs, the compiler that makes them, and the listing that shows them.
 
 use crate::ast::{
-    AssetSource, BinOp, CompareOp, Dir, EventOther, EventTrigger, Expr, ExprKind, Key, LogicOp, Prop, Stmt,
-    StmtKind,
+    AssetSource, BinOp, CompareOp, Dir, EventOther, EventTrigger, Expr, ExprKind, Key, KeySet, LogicOp, Prop,
+    Stmt, StmtKind, BehaviourSyntax,
 };
 use crate::checker::{CheckedProgram, assigned_names};
 use crate::engine::ShapeKind;
@@ -98,6 +98,9 @@ pub enum Op {
     SetProp(Prop),
     /// Pops a shape.
     RemoveThing,
+    /// Gives a thing or group a behaviour. 0 arrow keys, 1 wasd keys, 2 chases, 3 follows,
+    /// 4 wanders, 5 stops. Pops the target first for 2 and 3, then the thing.
+    Behave(u8),
     /// `that coin`: pushes the thing the event is about. 0 is the trigger's first side, 1 the second.
     That(u8),
     /// `add coin at 7, 2`: pops y, x, then the group.
@@ -406,6 +409,7 @@ fn prop_word(p: Prop) -> &'static str {
         Prop::Colour => "colour",
         Prop::Text => "text",
         Prop::Picture => "picture",
+        Prop::Speed => "speed",
     }
 }
 
@@ -685,6 +689,24 @@ impl<'a> Compiler<'a> {
             }
             StmtKind::StopMusic => {
                 self.emit(Op::StopMusic, line);
+            }
+            StmtKind::Behave { thing, behaviour } => {
+                self.expr(thing);
+                let code = match behaviour {
+                    BehaviourSyntax::MovesWith(KeySet::Arrows) => 0,
+                    BehaviourSyntax::MovesWith(KeySet::Wasd) => 1,
+                    BehaviourSyntax::Chases(t) => {
+                        self.expr(t);
+                        2
+                    }
+                    BehaviourSyntax::Follows(t) => {
+                        self.expr(t);
+                        3
+                    }
+                    BehaviourSyntax::Wanders => 4,
+                    BehaviourSyntax::Stops => 5,
+                };
+                self.emit(Op::Behave(code), line);
             }
             StmtKind::RemoveThing(e) => {
                 self.expr(e);
@@ -1003,6 +1025,10 @@ fn op_text(program: &Program, chunk: &Chunk, op: &Op) -> String {
         Op::GetProp(p) => format!("get {} of", prop_word(*p)),
         Op::SetProp(p) => format!("set {} of", prop_word(*p)),
         Op::RemoveThing => "remove shape".into(),
+        Op::Behave(c) => format!(
+            "behave {}",
+            ["arrow keys", "wasd keys", "chases", "follows", "wanders", "stops"].get(*c as usize).unwrap_or(&"?")
+        ),
         Op::That(side) => format!("that (side {side})"),
         Op::AddToGroup => "add to group".into(),
         Op::Background => "background".into(),

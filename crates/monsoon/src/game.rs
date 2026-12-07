@@ -209,6 +209,9 @@ impl<'p> Game<'p> {
             self.fire_events(input);
         }
         let ended = self.run_all(&mut printed);
+        if !matches!(ended, Some(GameState::Stopped | GameState::Failed(_))) {
+            self.engine.update(dt, &input.keys_down, &mut *self.random);
+        }
         if ended.is_none() && self.events_started {
             self.check_touches();
         }

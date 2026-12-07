@@ -101,3 +101,178 @@ pub fn sweep_stop(mover: Box2, delta: f64, axis: Axis, solids: &[Box2], world: (
     }
     (allowed, stop)
 }
+
+// ---- behaviours ----
+
+/// How far across an axis corner help may slide a thing.
+pub const CORNER_REACH: f64 = 0.4;
+
+/// The other axis.
+pub fn across(axis: Axis) -> Axis {
+    if axis == Axis::X { Axis::Y } else { Axis::X }
+}
+
+/// -1, 0 or 1: which way a distance points.
+pub fn toward(d: f64) -> f64 {
+    if d > 0.0 {
+        1.0
+    } else if d < 0.0 {
+        -1.0
+    } else {
+        0.0
+    }
+}
+
+/// The step along one axis that goes toward a distance `d` away, without going past it.
+pub fn capped_step(d: f64, step: f64) -> f64 {
+    toward(d) * step.min(d.abs())
+}
+
+/// The axis a chaser moves along first: the one with the larger distance (`x` when level).
+pub fn chase_axis(dx: f64, dy: f64) -> Axis {
+    if dx.abs() >= dy.abs() { Axis::X } else { Axis::Y }
+}
+
+/// How long a chaser moves along the other axis after a blocked step, in seconds.
+pub const DETOUR_SECONDS: f64 = 0.5;
+
+/// A chaser's detour: which axis and way it is going, and how long is left. `left` of 0 means none.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Detour {
+    pub axis: Axis,
+    pub sign: f64,
+    pub left: f64,
+}
+
+impl Default for Detour {
+    fn default() -> Self {
+        Detour { axis: Axis::X, sign: 1.0, left: 0.0 }
+    }
+}
+
+/// The way a chaser goes on its detour: toward the target along the other axis, or down or
+/// right when level with it.
+pub fn detour_toward(axis: Axis, d_other: f64) -> Detour {
+    let sign = if d_other == 0.0 { 1.0 } else { toward(d_other) };
+    Detour { axis: across(axis), sign, left: DETOUR_SECONDS }
+}
+
+/// The unit direction the held keys point in: opposite keys cancel, and two at right angles
+/// share the speed (each axis at 1/√2).
+pub fn key_direction(left: bool, right: bool, up: bool, down: bool) -> (f64, f64) {
+    let dx = f64::from(right) - f64::from(left);
+    let dy = f64::from(down) - f64::from(up);
+    if dx != 0.0 && dy != 0.0 {
+        (dx * std::f64::consts::FRAC_1_SQRT_2, dy * std::f64::consts::FRAC_1_SQRT_2)
+    } else {
+        (dx, dy)
+    }
+}
+
+/// The direction a wanderer takes for a random number `r`: `[left, right, up, down][floor(r × 4)]`.
+pub fn wander_direction(r: f64) -> (f64, f64) {
+    let i = ((r * 4.0).floor().max(0.0) as usize).min(3);
+    [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)][i]
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum WanderPhase {
+    /// About to choose a direction and a time.
+    Idle,
+    Walking((f64, f64)),
+    Pausing,
+}
+
+/// A wanderer's walk and pause, one step of time at a time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WanderState {
+    phase: WanderPhase,
+    left: f64,
+}
+
+impl Default for WanderState {
+    fn default() -> Self {
+        WanderState::new()
+    }
+}
+
+impl WanderState {
+    pub fn new() -> WanderState {
+        WanderState { phase: WanderPhase::Idle, left: 0.0 }
+    }
+
+    /// The direction to walk during the next `dt` seconds, or `None` while pausing. A walk
+    /// lasts `1 + r` seconds and a pause `0.5 + r`, each `r` a fresh draw.
+    pub fn step(&mut self, dt: f64, random: &mut dyn FnMut() -> f64) -> Option<(f64, f64)> {
+        if self.phase == WanderPhase::Idle {
+            let dir = wander_direction(random());
+            self.left = 1.0 + random();
+            self.phase = WanderPhase::Walking(dir);
+        }
+        match self.phase {
+            WanderPhase::Walking(dir) => {
+                self.left -= dt;
+                if self.left <= EPS {
+                    self.left = 0.5 + random();
+                    self.phase = WanderPhase::Pausing;
+                }
+                Some(dir)
+            }
+            _ => {
+                self.left -= dt;
+                if self.left <= EPS {
+                    self.phase = WanderPhase::Idle;
+                }
+                None
+            }
+        }
+    }
+
+    /// The step just taken was blocked: choose another direction at once.
+    pub fn blocked(&mut self, random: &mut dyn FnMut() -> f64) {
+        if let WanderPhase::Walking(_) = self.phase {
+            self.phase = WanderPhase::Walking(wander_direction(random()));
+        }
+    }
+}
+
+/// Corner help. A box moving `delta` along `axis` is stopped by a solid. If sliding it up to
+/// `CORNER_REACH` across the other axis would let it pass, this gives the slide: how far, and
+/// the centre it would end at (flush against the blocker). The smaller slide wins.
+pub fn corner_help(mover: Box2, delta: f64, axis: Axis, solids: &[Box2], world: (f64, f64)) -> Option<(f64, f64)> {
+    sweep_stop(mover, delta, axis, solids, world).1?;
+    let other = across(axis);
+    let (mo_lo, mo_hi) = mover.span(other);
+    let (centre, half) = if other == Axis::X { (mover.x, mover.hw) } else { (mover.y, mover.hh) };
+    let mut best: Option<(f64, f64)> = None;
+    for s in solids {
+        let (so_lo, so_hi) = s.span(other);
+        if so_hi <= mo_lo + EPS || so_lo >= mo_hi - EPS {
+            continue;
+        }
+        let mut up = so_hi + half;
+        while up - half < so_hi {
+            up = up.next_up();
+        }
+        let mut down = so_lo - half;
+        while down + half > so_lo {
+            down = down.next_down();
+        }
+        for c in [up, down] {
+            let slide = c - centre;
+            if slide == 0.0 || slide.abs() > CORNER_REACH + EPS {
+                continue;
+            }
+            if best.is_some_and(|(b, _)| b.abs() <= slide.abs()) {
+                continue;
+            }
+            let moved = if other == Axis::X { Box2 { x: c, ..mover } } else { Box2 { y: c, ..mover } };
+            let fits = keep_inside(moved, world) == (moved.x, moved.y);
+            let (passes, _) = sweep_stop(moved, delta, axis, solids, world);
+            if fits && (passes - delta).abs() < 1e-12 {
+                best = Some((slide, c));
+            }
+        }
+    }
+    best
+}

@@ -1,9 +1,11 @@
 //! What each Monsoon operation does at run time, and the message when it can't.
 
 use crate::ast::{Dir, Prop};
-use crate::engine::{Colour, Engine, ShapeKind, ThingId};
+use crate::ast::KeySet;
+use crate::engine::{Behaviour, Colour, Engine, ShapeKind, Target, ThingId};
+use crate::moving::WanderState;
 use crate::errors::{
-    GROUP_EMPTY, GROUP_MANY, LIST_TOO_BIG, MonsoonError, NEEDS_TEXT, NO_COLOUR, PICTURE_ONLY, PICTURE_RUNTIME, SIZE_POSITIVE,
+    GROUP_EMPTY, GROUP_MANY, LIST_TOO_BIG, MonsoonError, NEEDS_TEXT, NO_COLOUR, PICTURE_ONLY, PICTURE_RUNTIME, SIZE_POSITIVE, SPEED_NEGATIVE,
     TEXT_ONLY, TEXT_TOO_LONG, TOO_BIG,
 };
 use crate::value::{List, Value, format_value, same, shown_len, tidy_number};
@@ -557,6 +559,7 @@ fn prop_word(prop: Prop) -> &'static str {
         Prop::Colour => "colour of",
         Prop::Text => "text of",
         Prop::Picture => "picture of",
+        Prop::Speed => "speed of",
     }
 }
 
@@ -567,6 +570,7 @@ pub fn get_prop(stage: &Engine, prop: Prop, thing: &Value, line: usize) -> Res<V
         Prop::X => Value::Number(t.x),
         Prop::Y => Value::Number(t.y),
         Prop::Size => Value::Number(t.size),
+        Prop::Speed => Value::Number(t.speed),
         Prop::Colour if t.kind == ShapeKind::Picture => return fail(line, NO_COLOUR),
         Prop::Colour => Value::Text(t.colour.name().into()),
         Prop::Text if t.kind == ShapeKind::Text => Value::Text(t.text.as_str().into()),
@@ -578,7 +582,25 @@ pub fn get_prop(stage: &Engine, prop: Prop, thing: &Value, line: usize) -> Res<V
     })
 }
 
+fn speed_for(v: &Value, line: usize) -> Res<f64> {
+    let n = number_for("speed of", "speed of hero = 2", v, line)?;
+    if n.is_nan() || n.is_infinite() {
+        fail(line, TOO_BIG)
+    } else if n < 0.0 {
+        fail(line, SPEED_NEGATIVE)
+    } else {
+        Ok(n)
+    }
+}
+
 pub fn set_prop(stage: &mut Engine, prop: Prop, thing: &Value, value: &Value, line: usize) -> Res<()> {
+    if prop == Prop::Speed
+        && let Value::Group(g) = thing
+    {
+        let speed = speed_for(value, line)?;
+        stage.set_group_speed(g.id, speed);
+        return Ok(());
+    }
     for id in shapes_of(prop_word(prop), thing, stage, line)? {
         set_prop_of(stage, id, prop, value, line)?;
     }
@@ -597,6 +619,7 @@ fn set_prop_of(stage: &mut Engine, id: ThingId, prop: Prop, value: &Value, line:
             let x = stage.thing(id).x;
             stage.jump(id, x, y);
         }
+        Prop::Speed => stage.thing_mut(id).speed = speed_for(value, line)?,
         Prop::Size => {
             stage.thing_mut(id).size = size_for(value, line)?;
             stage.reindex(id);
@@ -623,6 +646,34 @@ fn set_prop_of(stage: &mut Engine, id: ThingId, prop: Prop, value: &Value, line:
             };
             let picture = picture_named(stage, name, line)?;
             stage.thing_mut(id).picture = Some(picture);
+        }
+    }
+    Ok(())
+}
+
+/// `hero moves with arrow keys`, `slime chases hero`, ...: on a thing, or on a group (its
+/// members now and later).
+pub fn behave(stage: &mut Engine, code: u8, thing: &Value, target: Option<&Value>, line: usize) -> Res<()> {
+    let behaviour = match code {
+        0 => Some(Behaviour::MovesWith(KeySet::Arrows)),
+        1 => Some(Behaviour::MovesWith(KeySet::Wasd)),
+        2 | 3 => {
+            let t = match target {
+                Some(Value::Thing(t)) => Target::Thing(t.id),
+                Some(Value::Group(g)) => Target::Group(g.id),
+                Some(other) => return not_a_shape(if code == 2 { "chases" } else { "follows" }, other, line),
+                None => return fail(line, crate::errors::OUR_BUG),
+            };
+            Some(if code == 2 { Behaviour::Chases(t) } else { Behaviour::Follows(t) })
+        }
+        4 => Some(Behaviour::Wanders(WanderState::new())),
+        _ => None,
+    };
+    match thing {
+        Value::Group(g) => stage.set_group_behaviour(g.id, behaviour),
+        other => {
+            let id = shape_of("behaviour", other, stage, line)?;
+            stage.set_behaviour(id, behaviour);
         }
     }
     Ok(())

@@ -13,6 +13,23 @@ pub enum Key {
     Letter(char),
 }
 
+/// The keys `moves with` listens to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeySet {
+    Arrows,
+    Wasd,
+}
+
+/// What a `Behave` line gives a thing.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BehaviourSyntax {
+    MovesWith(KeySet),
+    Chases(Expr),
+    Follows(Expr),
+    Wanders,
+    Stops,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Expr {
     pub line: usize,
@@ -98,6 +115,7 @@ pub enum Prop {
     Colour,
     Text,
     Picture,
+    Speed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,6 +246,11 @@ pub enum StmtKind {
         prop: Prop,
         thing: Expr,
         value: Expr,
+    },
+    /// `hero moves with arrow keys`, `slime chases hero`, `old_man wanders`, `slime stops`.
+    Behave {
+        thing: Expr,
+        behaviour: BehaviourSyntax,
     },
     Background(Expr),
     /// `ground grass` or `ground "sand.png"`: the picture tiled under the whole world.

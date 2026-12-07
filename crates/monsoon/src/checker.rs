@@ -2,7 +2,7 @@
 
 use crate::assets::{BUILTIN_PICTURES, BUILTIN_SOUNDS};
 use crate::ast::{
-    AssetSource, EventOther, EventTrigger, Expr, ExprKind, Legend, Program, Prop, Stmt, StmtKind,
+    AssetSource, BehaviourSyntax, EventOther, EventTrigger, Expr, ExprKind, Legend, Program, Prop, Stmt, StmtKind,
     WorldMap,
 };
 use crate::bytecode::{FileKind, FileUse};
@@ -298,6 +298,20 @@ fn scan_stmt(s: &Stmt, f: &mut Scan) {
             scan_expr(thing, f);
             scan_expr(x, f);
             scan_expr(y, f);
+        }
+        StmtKind::Behave { thing, behaviour } => {
+            let word = match behaviour {
+                BehaviourSyntax::MovesWith(_) => "moves",
+                BehaviourSyntax::Chases(_) => "chases",
+                BehaviourSyntax::Follows(_) => "follows",
+                BehaviourSyntax::Wanders => "wanders",
+                BehaviourSyntax::Stops => "stops",
+            };
+            f.group_word.get_or_insert((s.line, word));
+            scan_expr(thing, f);
+            if let BehaviourSyntax::Chases(t) | BehaviourSyntax::Follows(t) = behaviour {
+                scan_expr(t, f);
+            }
         }
         StmtKind::SetProp { prop, thing, value } => {
             f.game = true;
@@ -688,6 +702,12 @@ impl Checker {
             StmtKind::PlaySound(source) => self.sound(source, false, line)?,
             StmtKind::PlayMusic(source) => self.sound(source, true, line)?,
             StmtKind::StopMusic => {}
+            StmtKind::Behave { thing, behaviour } => {
+                self.expr(thing, scope)?;
+                if let BehaviourSyntax::Chases(t) | BehaviourSyntax::Follows(t) = behaviour {
+                    self.expr(t, scope)?;
+                }
+            }
             StmtKind::SetProp { prop, thing, value } => {
                 if *prop == Prop::Picture
                     && let ExprKind::Text(t) = &value.kind

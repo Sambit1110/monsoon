@@ -79,6 +79,8 @@ pub const PICTURE_NEEDS_QUOTES: &str = "After `picture of`, put the picture's na
 pub const PICTURE_WHAT: &str = "`picture` needs a picture name or a file name in quotes, like `picture knight` or `picture \"hero.png\"`.";
 pub const PICTURE_COLOUR: &str = "A picture keeps its own colours, so it can't be `{word}`. For a coloured shape, use `circle {word}` or `square {word}`.";
 pub const PLAY_WHAT: &str = "A `play` line looks like `play sound coin` or `play music \"song.ogg\"`.";
+pub const MOVES_WITH: &str = "A `moves with` line looks like `hero moves with arrow keys` or `hero moves with wasd keys`.";
+pub const SPEED_NEGATIVE: &str = "A speed can't be less than 0. Use 0 to keep it still.";
 pub const GAMES_ONLY: &str = "`{word}` works in games. To make a game, add a picture or a shape, like `hero = picture knight`.";
 pub const PICTURE_ONLY: &str = "Only a picture has `picture of`, like `chest = picture chest`.";
 pub const NO_COLOUR: &str = "A picture keeps its own colours, so it has no `colour of`.";

@@ -5,7 +5,7 @@ use crate::ast::*;
 use crate::engine::ShapeKind;
 use crate::errors::{
     ADD_GROUP_ONLY, COLOUR_UNKNOWN, EVENT_NESTED, EVERY_NUMBER, EVERY_POSITIVE, GROUND_WHAT, HIDE_NOT_YET,
-    KEY_NAMES, LEGEND_KEYWORD, LEGEND_SHAPE, MonsoonError, PICTURE_COLOUR, PICTURE_WHAT, PLAY_WHAT, TOO_BIG,
+    KEY_NAMES, LEGEND_KEYWORD, LEGEND_SHAPE, MOVES_WITH, MonsoonError, PICTURE_COLOUR, PICTURE_WHAT, PLAY_WHAT, TOO_BIG,
     THAT_NOT_GROUP, WHEN_SHAPE,
 };
 use crate::habits::{else_line, is_other_else_word};
@@ -509,6 +509,7 @@ impl Parser<'_> {
             (TokenKind::Word, "size") => Some(Prop::Size),
             (TokenKind::Word, "text") => Some(Prop::Text),
             (TokenKind::Word, "picture") => Some(Prop::Picture),
+            (TokenKind::Word, "speed") => Some(Prop::Speed),
             _ => None,
         }
     }
@@ -704,6 +705,10 @@ impl Parser<'_> {
                 name: t.value,
                 value: self.expr()?,
             }
+        } else if self.at_behaviour_word() {
+            let thing = Expr { line, kind: ExprKind::Name(t.value) };
+            let behaviour = self.behaviour(line)?;
+            StmtKind::Behave { thing, behaviour }
         } else if self.eat_word("with") {
             StmtKind::CallStmt {
                 name: t.value,
@@ -726,6 +731,45 @@ impl Parser<'_> {
         };
         self.end_of_line()?;
         Ok(Stmt { line, kind })
+    }
+
+    /// Is the next word one that gives a thing a behaviour?
+    fn at_behaviour_word(&self) -> bool {
+        let t = self.peek();
+        t.kind == TokenKind::Word && matches!(t.value.as_str(), "moves" | "chases" | "follows" | "wanders" | "stops")
+    }
+
+    /// What comes after the thing in `hero moves with arrow keys`, `slime chases hero`, ...
+    fn behaviour(&mut self, line: usize) -> PResult<BehaviourSyntax> {
+        let word = self.next().value;
+        Ok(match word.as_str() {
+            "moves" => {
+                let bad = || MonsoonError::new(line, MOVES_WITH);
+                if !self.eat_word("with") {
+                    return Err(bad());
+                }
+                let set = match (self.peek().kind, self.peek().value.as_str()) {
+                    (TokenKind::Name, "arrow") => KeySet::Arrows,
+                    (TokenKind::Name, "wasd") => KeySet::Wasd,
+                    _ => return Err(bad()),
+                };
+                self.next();
+                if !(self.peek().kind == TokenKind::Name && self.peek().value == "keys") {
+                    return Err(bad());
+                }
+                self.next();
+                BehaviourSyntax::MovesWith(set)
+            }
+            "chases" | "follows" => {
+                if self.at_line_end() {
+                    return Err(self.not_understood());
+                }
+                let target = self.additive()?;
+                if word == "chases" { BehaviourSyntax::Chases(target) } else { BehaviourSyntax::Follows(target) }
+            }
+            "wanders" => BehaviourSyntax::Wanders,
+            _ => BehaviourSyntax::Stops,
+        })
     }
 
     fn if_statement(&mut self, depth: usize) -> PResult<Stmt> {

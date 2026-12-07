@@ -5,7 +5,11 @@
 //! view pixels, with `x, y` the centre of each item.
 
 use crate::assets::{AssetNames, PictureId, SoundId};
-use crate::moving::{Axis, Box2, edge_delta, keep_inside, sweep_stop};
+use crate::ast::{Key, KeySet};
+use crate::moving::{
+    Axis, Box2, CORNER_REACH, Detour, WanderState, across, capped_step, chase_axis, corner_help, detour_toward,
+    edge_delta, key_direction, keep_inside, sweep_stop, toward,
+};
 use std::collections::HashMap;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -24,9 +28,30 @@ pub struct ThingId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GroupId(pub u32);
 
-/// How a thing moves by itself. Behaviours arrive in a later step; none exist yet.
+/// What a chaser or follower goes after: one thing, or the nearest member of a group.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Target {
+    Thing(ThingId),
+    Group(GroupId),
+}
+
+/// How a thing moves by itself.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Behaviour {}
+pub enum Behaviour {
+    MovesWith(KeySet),
+    Chases(Target),
+    Follows(Target),
+    Wanders(WanderState),
+}
+
+/// Chasers stop when closer than this to the target's centre.
+const CHASE_STOP: f64 = 0.05;
+/// Followers stop when this close or closer.
+const FOLLOW_STOP: f64 = 1.0;
+/// Movement smaller than this is no progress.
+const NO_PROGRESS: f64 = 1e-12;
+/// The speed of a thing nobody has set.
+const DEFAULT_SPEED: f64 = 3.0;
 
 /// The kinds of shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +171,8 @@ pub struct Thing {
     /// Tiles per second, for behaviours.
     pub speed: f64,
     pub behaviour: Option<Behaviour>,
+    /// A chaser's detour around something in its way.
+    pub detour: Detour,
     /// How a thing made from a group shows as text, set when it is made.
     pub label: Option<std::rc::Rc<str>>,
 }
@@ -204,6 +231,9 @@ struct Group {
     solid: bool,
     single: bool,
     members: Vec<ThingId>,
+    /// What a new member does by itself, and how fast.
+    behaviour: Option<Behaviour>,
+    speed: f64,
 }
 
 /// The tile cells (inclusive) that a solid thing's box covers.
@@ -281,8 +311,9 @@ impl Engine {
             group: None,
             solid: false,
             on_screen: false,
-            speed: 3.0,
+            speed: DEFAULT_SPEED,
             behaviour: None,
+            detour: Detour::default(),
             label: None,
         };
         // Placed exactly, then kept inside the world's edges (made is not moved).
@@ -308,7 +339,7 @@ impl Engine {
 
     /// Makes a group. `picture` and `solid` are what a new member looks like.
     pub fn add_group(&mut self, name: &str, picture: Option<PictureId>, solid: bool, single: bool) -> GroupId {
-        self.groups.push(Group { name: name.to_string(), picture, solid, single, members: Vec::new() });
+        self.groups.push(Group { name: name.to_string(), picture, solid, single, members: Vec::new(), behaviour: None, speed: DEFAULT_SPEED });
         GroupId((self.groups.len() - 1) as u32)
     }
 
@@ -333,6 +364,13 @@ impl Engine {
         t.group = Some(group);
         t.solid = solid;
         t.label = Some(label);
+        let (behaviour, speed) = {
+            let g = &self.groups[group.0 as usize];
+            (g.behaviour.clone(), g.speed)
+        };
+        let t = self.thing_mut(id);
+        t.behaviour = behaviour;
+        t.speed = speed;
         self.groups[group.0 as usize].members.push(id);
         self.reindex(id);
         id
@@ -469,6 +507,208 @@ impl Engine {
             };
             self.set_position(id, x, y);
         }
+    }
+
+    /// Gives a thing a behaviour (or none), forgetting any detour.
+    pub fn set_behaviour(&mut self, id: ThingId, behaviour: Option<Behaviour>) {
+        let t = self.thing_mut(id);
+        t.behaviour = behaviour;
+        t.detour = Detour::default();
+    }
+
+    /// Gives a group's members, now and later, a behaviour (or none).
+    pub fn set_group_behaviour(&mut self, group: GroupId, behaviour: Option<Behaviour>) {
+        self.groups[group.0 as usize].behaviour = behaviour.clone();
+        for id in self.members(group) {
+            self.set_behaviour(id, behaviour.clone());
+        }
+    }
+
+    /// Sets the speed of a group's members, now and later.
+    pub fn set_group_speed(&mut self, group: GroupId, speed: f64) {
+        self.groups[group.0 as usize].speed = speed;
+        for id in self.members(group) {
+            self.thing_mut(id).speed = speed;
+        }
+    }
+
+    /// Runs every behaviour for one step of `dt` seconds, in the order things were made.
+    pub fn update(&mut self, dt: f64, keys_down: &[Key], random: &mut dyn FnMut() -> f64) {
+        if !(dt.is_finite() && dt > 0.0) {
+            return;
+        }
+        for i in 0..self.things.len() {
+            let id = ThingId(i as u32);
+            if self.things[i].removed {
+                continue;
+            }
+            let Some(mut behaviour) = self.things[i].behaviour.take() else { continue };
+            self.run_behaviour(id, &mut behaviour, dt, keys_down, random);
+            self.things[i].behaviour = Some(behaviour);
+        }
+    }
+
+    fn run_behaviour(&mut self, id: ThingId, b: &mut Behaviour, dt: f64, keys: &[Key], random: &mut dyn FnMut() -> f64) {
+        let step = self.thing(id).speed * dt;
+        match b {
+            Behaviour::MovesWith(set) => {
+                let (l, r, u, d) = match set {
+                    KeySet::Arrows => (Key::Left, Key::Right, Key::Up, Key::Down),
+                    KeySet::Wasd => (Key::Letter('a'), Key::Letter('d'), Key::Letter('w'), Key::Letter('s')),
+                };
+                let held = |k: Key| keys.contains(&k);
+                let (dx, dy) = key_direction(held(l), held(r), held(u), held(d));
+                self.walk(id, Axis::X, dx * step, step);
+                self.walk(id, Axis::Y, dy * step, step);
+            }
+            Behaviour::Chases(target) => self.chase(id, *target, CHASE_STOP, false, step, dt),
+            Behaviour::Follows(target) => self.chase(id, *target, FOLLOW_STOP, true, step, dt),
+            Behaviour::Wanders(state) => {
+                let Some((dx, dy)) = state.step(dt, random) else { return };
+                let (axis, delta) = if dx != 0.0 { (Axis::X, dx * step) } else { (Axis::Y, dy * step) };
+                let (forward, slid) = self.walk(id, axis, delta, step);
+                if step > 0.0 && slid == 0.0 && forward < step - 1e-9 {
+                    state.blocked(random);
+                }
+            }
+        }
+    }
+
+    /// Where a chaser's target is: the thing, or the nearest member of a group (the first made
+    /// on a tie). `None` when there is nothing left to go after.
+    fn target_centre(&self, id: ThingId, target: Target) -> Option<(f64, f64)> {
+        let me = self.thing(id);
+        match target {
+            Target::Thing(t) => {
+                let t = self.thing(t);
+                (!t.removed).then_some((t.x, t.y))
+            }
+            Target::Group(g) => {
+                let mut best: Option<(f64, (f64, f64))> = None;
+                for m in self.members(g).into_iter().filter(|&m| m != id) {
+                    let t = self.thing(m);
+                    let d = (t.x - me.x).hypot(t.y - me.y);
+                    if best.is_none_or(|(b, _)| d < b) {
+                        best = Some((d, (t.x, t.y)));
+                    }
+                }
+                best.map(|(_, p)| p)
+            }
+        }
+    }
+
+    /// One step of `chases` or `follows`.
+    fn chase(&mut self, id: ThingId, target: Target, stop_at: f64, inclusive: bool, step: f64, dt: f64) {
+        let Some((tx, ty)) = self.target_centre(id, target) else {
+            self.thing_mut(id).detour = Detour::default();
+            return;
+        };
+        let (x, y) = (self.thing(id).x, self.thing(id).y);
+        let (dx, dy) = (tx - x, ty - y);
+        let dist = dx.hypot(dy);
+        if (inclusive && dist <= stop_at) || (!inclusive && dist < stop_at) {
+            self.thing_mut(id).detour = Detour::default();
+            return;
+        }
+        let along = |axis: Axis| if axis == Axis::X { dx } else { dy };
+        let detour = self.thing(id).detour;
+        if detour.left > 0.0 {
+            self.detour_step(id, detour, along(detour.axis), step, dt);
+            return;
+        }
+        let axis = chase_axis(dx, dy);
+        let (forward, slid) = self.walk(id, axis, capped_step(along(axis), step), step);
+        if forward + slid <= NO_PROGRESS {
+            let detour = detour_toward(axis, along(across(axis)));
+            self.detour_step(id, detour, along(detour.axis), step, dt);
+        }
+    }
+
+    /// A step along the other axis, while a chaser goes around what blocked it.
+    fn detour_step(&mut self, id: ThingId, mut detour: Detour, d: f64, step: f64, dt: f64) {
+        let delta = if toward(d) == detour.sign { capped_step(d, step) } else { detour.sign * step };
+        self.walk(id, detour.axis, delta, step);
+        detour.left = (detour.left - dt).max(0.0);
+        if detour.left <= 1e-9 {
+            detour.left = 0.0;
+        }
+        self.thing_mut(id).detour = detour;
+    }
+
+    /// Moves a thing along one axis as a behaviour does: stopping flush against edges and
+    /// solids, and, if a solid in the way can be slid past (corner help), sliding by up to
+    /// `slide` across. Returns how far it went along the axis, and how far it slid across.
+    fn walk(&mut self, id: ThingId, axis: Axis, delta: f64, slide: f64) -> (f64, f64) {
+        if delta == 0.0 {
+            return (0.0, 0.0);
+        }
+        if self.thing(id).on_screen {
+            let t = self.thing(id);
+            let (x, y) = if axis == Axis::X { (t.x + delta, t.y) } else { (t.x, t.y + delta) };
+            self.set_position(id, x, y);
+            return (delta.abs(), 0.0);
+        }
+        let world = self.world_size();
+        let b = self.box_of(id);
+        let reach = edge_delta(b, delta, axis, world);
+        let margin = CORNER_REACH;
+        let (lo, hi) = match axis {
+            Axis::X => ((b.x - b.hw + reach.min(0.0), b.y - b.hh - margin), (b.x + b.hw + reach.max(0.0), b.y + b.hh + margin)),
+            Axis::Y => ((b.x - b.hw - margin, b.y - b.hh + reach.min(0.0)), (b.x + b.hw + margin, b.y + b.hh + reach.max(0.0))),
+        };
+        let solids = if self.thing(id).removed { Vec::new() } else { self.solids_in(lo, hi, id) };
+        let (allowed, stop) = sweep_stop(b, delta, axis, &solids, world);
+        let t = self.thing(id);
+        let (x, y) = match (axis, stop) {
+            (Axis::X, Some(c)) => (c, t.y),
+            (Axis::Y, Some(c)) => (t.x, c),
+            (Axis::X, None) => (t.x + allowed, t.y),
+            (Axis::Y, None) => (t.x, t.y + allowed),
+        };
+        self.set_position(id, x, y);
+        let forward = allowed.abs();
+        let mut slid = 0.0;
+        if stop.is_some()
+            && forward < delta.abs() - NO_PROGRESS
+            && let Some((shift, centre)) = corner_help(b, delta, axis, &solids, world)
+        {
+            let other = across(axis);
+            let now = self.box_of(id);
+            let before = if other == Axis::X { now.x } else { now.y };
+            let want = if shift.abs() <= slide + 1e-9 { shift } else { shift.signum() * slide };
+            self.slide(id, other, want);
+            let after = self.box_of(id);
+            let after = if other == Axis::X { after.x } else { after.y };
+            slid = (after - before).abs();
+            if want == shift && (after - before - shift).abs() < 1e-9 {
+                // All the way: land exactly flush against the corner.
+                let t = self.thing(id);
+                let (x, y) = if other == Axis::X { (centre, t.y) } else { (t.x, centre) };
+                self.set_position(id, x, y);
+            }
+        }
+        (forward, slid)
+    }
+
+    /// A plain sweep along one axis (no corner help).
+    fn slide(&mut self, id: ThingId, axis: Axis, delta: f64) {
+        let world = self.world_size();
+        let b = self.box_of(id);
+        let reach = edge_delta(b, delta, axis, world);
+        let (lo, hi) = match axis {
+            Axis::X => ((b.x - b.hw + reach.min(0.0), b.y - b.hh), (b.x + b.hw + reach.max(0.0), b.y + b.hh)),
+            Axis::Y => ((b.x - b.hw, b.y - b.hh + reach.min(0.0)), (b.x + b.hw, b.y + b.hh + reach.max(0.0))),
+        };
+        let solids = self.solids_in(lo, hi, id);
+        let (allowed, stop) = sweep_stop(b, delta, axis, &solids, world);
+        let t = self.thing(id);
+        let (x, y) = match (axis, stop) {
+            (Axis::X, Some(c)) => (c, t.y),
+            (Axis::Y, Some(c)) => (t.x, c),
+            (Axis::X, None) => (t.x + allowed, t.y),
+            (Axis::Y, None) => (t.x, t.y + allowed),
+        };
+        self.set_position(id, x, y);
     }
 
     /// Places a thing exactly there, then keeps it inside the world's edges.

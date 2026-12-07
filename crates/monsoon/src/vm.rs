@@ -550,6 +550,12 @@ impl<'p> Vm<'p> {
                 let stage = host.stage().ok_or_else(|| self.bug())?;
                 ops::remove_shape(stage, &thing, line)?;
             }
+            Op::Behave(code) => {
+                let target = if matches!(*code, 2 | 3) { Some(self.pop()?) } else { None };
+                let thing = self.pop()?;
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                ops::behave(stage, *code, &thing, target.as_ref(), line)?;
+            }
             Op::That(side) => {
                 let id = self.task.that.get(*side as usize).copied().flatten().ok_or_else(|| self.bug())?;
                 let stage = host.stage().ok_or_else(|| self.bug())?;
