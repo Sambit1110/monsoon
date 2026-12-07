@@ -102,19 +102,25 @@ fn area_needs_a_name() {
     assert_eq!(err("area world\n    T\n"), (1, m.into()));
     assert_eq!(err("area Cave Two\n    T\n"), (1, m.into()));
     assert_eq!(err("area _x y\n    T\n"), (1, m.into()));
+    // Bare `area`, and `area` followed by a number, are half-written area lines (ruling R17).
+    assert_eq!(err("area\n    T\n"), (1, m.into()));
+    assert_eq!(err("area\n"), (1, m.into()));
+    assert_eq!(err("area 5\n    T\n"), (1, m.into()));
+    assert_eq!(err("area 2nd\n    T\n"), (1, m.into()));
 }
 
 #[test]
 fn area_without_a_name_after_it_is_the_usual_word_error() {
-    // `area` followed by something that isn't a name is not an area line: it gets the usual
-    // error for a Monsoon word, as an indented line does.
+    // `area` followed by an operator, `=`, `[`, `(` or `.` is not an area line: it gets the
+    // usual error for a Monsoon word, as an indented line does (rulings R14 and R17).
     let word = "`area` is a Monsoon word, so it can't be used as a name. Try another name, like `my_area`.";
     assert_eq!(err("width = 2\narea = width * 3\nprint area\n"), (2, word.into()));
     assert_eq!(err("area = 5\n"), (1, word.into()));
     let lost = "I didn't understand `area` here.";
-    for src in ["area + 1\n", "area 5\n    T\n", "area\n", "area\n    T\n"] {
+    for src in ["area + 1\n", "area * 2\n", "area - 1\n", "area / 2\n", "area (1)\n"] {
         assert_eq!(err(src), (1, lost.into()), "{src:?}");
     }
+    assert_eq!(err("area . x\n"), (1, "Monsoon doesn't use the symbol `.`.".into()));
     // A bracket gets the usual list hint.
     let (line, message, _) = full_err("area [1]\n");
     assert_eq!((line, message.as_str()), (1, "Lists start at 1 in Monsoon."));
