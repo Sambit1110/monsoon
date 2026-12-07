@@ -510,14 +510,14 @@ impl<'p> Vm<'p> {
             }
             Op::End => return Ok(Flow::Pause(Step::Finished)),
             Op::EndEvent => return Ok(Flow::Pause(Step::EventDone)),
-            Op::MakeShape(kind) => {
+            Op::MakeShape(kind, on_screen) => {
                 let text = self.pop()?;
                 let y = self.pop()?;
                 let x = self.pop()?;
                 let size = self.pop()?;
                 let colour = self.pop()?;
                 let stage = host.stage().ok_or_else(|| self.bug())?;
-                let v = ops::make_shape(stage, *kind, &colour, &size, &x, &y, &text, line)?;
+                let v = ops::make_shape(stage, *kind, &colour, &size, &x, &y, &text, *on_screen, line)?;
                 self.push(v);
             }
             Op::Move(dir) => {
@@ -574,12 +574,6 @@ impl<'p> Vm<'p> {
                 let stage = host.stage().ok_or_else(|| self.bug())?;
                 ops::camera_follows(stage, &target, line)?;
             }
-            Op::OnScreen => {
-                let thing = self.pop()?;
-                let stage = host.stage().ok_or_else(|| self.bug())?;
-                ops::fix_to_screen(stage, &thing, line)?;
-                self.push(thing);
-            }
             Op::Background => {
                 let v = self.pop()?;
                 let colour = ops::colour_for(&v, line)?;
@@ -593,7 +587,7 @@ impl<'p> Vm<'p> {
                 let stage = host.stage().ok_or_else(|| self.bug())?;
                 ops::set_ground(stage, &name, line)?;
             }
-            Op::MakePicture(c) => {
+            Op::MakePicture(c, on_screen) => {
                 let y = self.pop()?;
                 let x = self.pop()?;
                 let size = self.pop()?;
@@ -602,7 +596,7 @@ impl<'p> Vm<'p> {
                     _ => return Err(self.bug()),
                 };
                 let stage = host.stage().ok_or_else(|| self.bug())?;
-                let v = ops::make_picture(stage, &name, &size, &x, &y, line)?;
+                let v = ops::make_picture(stage, &name, &size, &x, &y, *on_screen, line)?;
                 self.push(v);
             }
             Op::PlaySound(c) | Op::PlayMusic(c) => {

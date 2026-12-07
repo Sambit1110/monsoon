@@ -218,3 +218,111 @@ fn articles_in_event_lines() {
     let p = compile("when a key\n    print 1\n").unwrap();
     assert_eq!(p.events[0].trigger, Trigger::Key(Key::Letter('a')));
 }
+
+// ---- final-review fixes ----
+
+fn run_keys(src: &str, frames: usize, keys: &[Key]) -> (Vec<String>, GameState) {
+    let p = compile(src).unwrap_or_else(|e| panic!("{}", e.message));
+    let mut g = Game::new(&p, Box::new(|| 0.0));
+    let mut printed = Vec::new();
+    let mut state = GameState::Running;
+    for _ in 0..frames {
+        let out = tick(&mut g, 0.01, keys);
+        printed.extend(out.printed);
+        state = out.state;
+    }
+    (printed, state)
+}
+
+#[test]
+fn touching_a_solid_chest_fires() {
+    let src = "g is chest, solid\n@ is hero, picture knight\nworld\n    @..g\nhero moves with arrow keys\nwhen hero touches a chest\n    print \"chest\"\n";
+    let (printed, _) = run_keys(src, 120, &[Key::Right]);
+    assert!(printed.contains(&"chest".to_string()), "{printed:?}");
+}
+
+#[test]
+fn touching_a_solid_wall_fires() {
+    let src = "W is wall, solid\n@ is hero, picture knight\nworld\n    @.W\nhero moves with arrow keys\nwhen hero touches a wall\n    print \"wall\"\n";
+    let (printed, _) = run_keys(src, 120, &[Key::Right]);
+    assert!(printed.contains(&"wall".to_string()), "{printed:?}");
+}
+
+#[test]
+fn a_slime_chasing_a_solid_hero_touches_it() {
+    let src = "s is slime\n@ is hero, picture knight, solid\nworld\n    @...s\nslime chases hero\nwhen a slime touches hero\n    print \"got\"\n";
+    let (printed, _) = run_keys(src, 300, &[]);
+    assert!(printed.contains(&"got".to_string()), "{printed:?}");
+}
+
+#[test]
+fn flush_non_solid_things_do_not_touch() {
+    let src = "c is coin\n@ is hero, picture knight\nworld\n    @c\nwhen hero touches a coin\n    print \"hit\"\n";
+    let (printed, _) = idle(src, 20);
+    assert!(printed.is_empty(), "{printed:?}");
+}
+
+/// Runs a program once and gives back the x, y of each member of the first group, in made order.
+fn members_after(src: &str) -> Vec<(f64, f64)> {
+    let p = compile(src).unwrap_or_else(|e| panic!("{}", e.message));
+    let mut g = Game::new(&p, Box::new(|| 0.0));
+    let out = tick(&mut g, 0.01, &[]);
+    assert!(!matches!(out.state, GameState::Failed(_)), "{:?}", out.state);
+    g.engine().members(GroupId(0)).iter().map(|&t| (g.engine().thing(t).x, g.engine().thing(t).y)).collect()
+}
+
+#[test]
+fn a_solid_row_moves_right_as_one() {
+    let at = members_after("W is wall, solid\nworld\n    WWW.......\n    ..........\nmove wall right 2\n");
+    let xs: Vec<f64> = at.iter().map(|p| p.0).collect();
+    assert_eq!(xs, vec![3.0, 4.0, 5.0], "{at:?}");
+}
+
+#[test]
+fn a_solid_row_moves_left_as_one() {
+    let at = members_after("W is wall, solid\nworld\n    ....WWW...\n    ..........\nmove wall left 2\n");
+    let xs: Vec<f64> = at.iter().map(|p| p.0).collect();
+    assert_eq!(xs, vec![3.0, 4.0, 5.0], "{at:?}");
+}
+
+#[test]
+fn a_solid_column_moves_down_as_one() {
+    let at = members_after("W is wall, solid\nworld\n    W...\n    W...\n    W...\n    ....\n    ....\nmove wall down 1\n");
+    let ys: Vec<f64> = at.iter().map(|p| p.1).collect();
+    assert_eq!(ys, vec![2.0, 3.0, 4.0], "{at:?}");
+}
+
+#[test]
+fn a_solid_column_moves_up_as_one() {
+    let at = members_after("W is wall, solid\nworld\n    ....\n    ....\n    W...\n    W...\n    W...\nmove wall up 1\n");
+    let ys: Vec<f64> = at.iter().map(|p| p.1).collect();
+    assert_eq!(ys, vec![2.0, 3.0, 4.0], "{at:?}");
+}
+
+#[test]
+fn that_can_be_the_subject_of_a_behaviour() {
+    let src = "s is slime\n@ is hero, picture knight\nworld\n    @.s...s\nhero moves with arrow keys\nwhen hero touches a slime\n    that slime stops\n";
+    assert!(compile(src).is_ok());
+    let src2 = "s is slime\n@ is hero, picture knight\nworld\n    @.s...s\nwhen hero touches a slime\n    that slime chases hero\n    that slime wanders\n";
+    assert!(compile(src2).is_ok());
+}
+
+#[test]
+fn that_slime_stops_only_that_slime() {
+    // Both slimes chase the hero. The near one touches the hero and is stopped; the far one
+    // is still coming when the near one has stopped.
+    let src = "s is slime\n@ is hero, picture knight\nworld\n    s.@..................s\nslime chases hero\nwhen hero touches a slime\n    that slime stops\n";
+    let p = compile(src).unwrap();
+    let mut g = Game::new(&p, Box::new(|| 0.0));
+    for _ in 0..100 {
+        tick(&mut g, 0.01, &[]);
+    }
+    let xs: Vec<f64> = g.engine().members(GroupId(0)).iter().map(|&t| g.engine().thing(t).x).collect();
+    let first = xs.clone();
+    for _ in 0..100 {
+        tick(&mut g, 0.01, &[]);
+    }
+    let xs: Vec<f64> = g.engine().members(GroupId(0)).iter().map(|&t| g.engine().thing(t).x).collect();
+    assert_eq!(xs[0], first[0], "near slime stopped: {first:?} {xs:?}");
+    assert!(xs[1] < first[1], "far slime still moving: {first:?} {xs:?}");
+}

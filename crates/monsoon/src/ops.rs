@@ -472,6 +472,7 @@ pub fn make_shape(
     x: &Value,
     y: &Value,
     text: &Value,
+    on_screen: bool,
     line: usize,
 ) -> Res<Value> {
     let colour = colour_for(colour, line)?;
@@ -479,7 +480,7 @@ pub fn make_shape(
     let x = number_for("x of", "x of ball = 5", x, line)?;
     let y = number_for("y of", "y of ball = 5", y, line)?;
     let text = if kind == ShapeKind::Text { show(text, line)? } else { String::new() };
-    let id = stage.make(kind, colour, size, x, y, text);
+    let id = stage.make_on(kind, colour, size, x, y, text, on_screen);
     Ok(thing_value(stage, id))
 }
 
@@ -499,12 +500,12 @@ pub fn set_ground(stage: &mut Engine, name: &str, line: usize) -> Res<()> {
 }
 
 /// Makes a picture from its name or file and size, x and y values.
-pub fn make_picture(stage: &mut Engine, name: &str, size: &Value, x: &Value, y: &Value, line: usize) -> Res<Value> {
+pub fn make_picture(stage: &mut Engine, name: &str, size: &Value, x: &Value, y: &Value, on_screen: bool, line: usize) -> Res<Value> {
     let picture = picture_named(stage, name, line)?;
     let size = size_for(size, line)?;
     let x = number_for("x of", "x of ball = 5", x, line)?;
     let y = number_for("y of", "y of ball = 5", y, line)?;
-    let id = stage.make_picture(picture, size, x, y);
+    let id = stage.make_picture_on(picture, size, x, y, on_screen);
     Ok(thing_value(stage, id))
 }
 
@@ -517,6 +518,16 @@ pub fn move_shape(stage: &mut Engine, thing: &Value, dir: Dir, amount: &Value, l
         Dir::Up => (0.0, -n),
         Dir::Down => (0.0, n),
     };
+    // Farthest along the move first, so a solid group is not blocked by its own members.
+    // The sort is stable: ties keep the order they were made in.
+    let mut ids = ids;
+    let sign = |v: f64| if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 };
+    let (sx, sy) = (sign(dx), sign(dy));
+    ids.sort_by(|&a, &b| {
+        let (a, b) = (stage.thing(a), stage.thing(b));
+        let (ka, kb) = (a.x * sx + a.y * sy, b.x * sx + b.y * sy);
+        kb.partial_cmp(&ka).unwrap_or(std::cmp::Ordering::Equal)
+    });
     for id in ids {
         let t = stage.thing(id);
         if !(t.x + dx).is_finite() || !(t.y + dy).is_finite() {
@@ -683,13 +694,6 @@ pub fn behave(stage: &mut Engine, code: u8, thing: &Value, target: Option<&Value
 pub fn camera_follows(stage: &mut Engine, target: &Value, line: usize) -> Res<()> {
     let id = shape_of("camera follows", target, stage, line)?;
     stage.set_camera(Some(Target::Thing(id)));
-    Ok(())
-}
-
-/// Fixes a thing that was just made to the screen (`on screen`).
-pub fn fix_to_screen(stage: &mut Engine, thing: &Value, line: usize) -> Res<()> {
-    let id = shape_of("on screen", thing, stage, line)?;
-    stage.thing_mut(id).on_screen = true;
     Ok(())
 }
 

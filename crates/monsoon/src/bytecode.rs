@@ -87,7 +87,7 @@ pub enum Op {
     /// The end of an event block's chunk.
     EndEvent,
     /// Pops text, y, x, size, colour; pushes the shape.
-    MakeShape(ShapeKind),
+    MakeShape(ShapeKind, bool),
     /// Pops the amount, then the shape.
     Move(Dir),
     /// Pops y, x, then the shape.
@@ -107,14 +107,12 @@ pub enum Op {
     AddToGroup,
     /// `camera follows hero`: pops a shape or group.
     CameraFollows,
-    /// Fixes the shape on top of the stack to the screen.
-    OnScreen,
     /// Pops a colour.
     Background,
     /// `ground`: the constant is the picture's name or file.
     Ground(u32),
     /// Pops y, x, size; the constant is the picture's name or file; pushes the picture.
-    MakePicture(u32),
+    MakePicture(u32, bool),
     /// `play sound`: the constant is the sound's name or file.
     PlaySound(u32),
     /// `play music`: the constant is the music's file.
@@ -893,10 +891,7 @@ impl<'a> Compiler<'a> {
                         self.emit(Op::Constant(c), line);
                     }
                 }
-                self.emit(Op::MakeShape(*shape), line);
-                if *on_screen {
-                    self.emit(Op::OnScreen, line);
-                }
+                self.emit(Op::MakeShape(*shape, *on_screen), line);
             }
             ExprKind::Picture { source, size, at, on_screen } => {
                 match size {
@@ -914,10 +909,7 @@ impl<'a> Compiler<'a> {
                     }
                 }
                 let c = self.source_constant(source);
-                self.emit(Op::MakePicture(c), line);
-                if *on_screen {
-                    self.emit(Op::OnScreen, line);
-                }
+                self.emit(Op::MakePicture(c, *on_screen), line);
             }
             ExprKind::Prop { prop, thing } => {
                 self.expr(thing);
@@ -1034,7 +1026,7 @@ fn op_text(program: &Program, chunk: &Chunk, op: &Op) -> String {
         Op::Wait => "wait".into(),
         Op::End => "end".into(),
         Op::EndEvent => "end of event".into(),
-        Op::MakeShape(k) => format!("make {}", k.name()),
+        Op::MakeShape(k, on) => format!("make {}{}", k.name(), if *on { " on screen" } else { "" }),
         Op::Move(d) => format!("move {}", dir_word(*d)),
         Op::MoveTo => "move to".into(),
         Op::GetProp(p) => format!("get {} of", prop_word(*p)),
@@ -1047,10 +1039,9 @@ fn op_text(program: &Program, chunk: &Chunk, op: &Op) -> String {
         Op::That(side) => format!("that (side {side})"),
         Op::AddToGroup => "add to group".into(),
         Op::CameraFollows => "camera follows".into(),
-        Op::OnScreen => "on screen".into(),
         Op::Background => "background".into(),
         Op::Ground(c) => format!("ground {}", constant_text(chunk, *c)),
-        Op::MakePicture(c) => format!("make picture {}", constant_text(chunk, *c)),
+        Op::MakePicture(c, on) => format!("make picture {}{}", constant_text(chunk, *c), if *on { " on screen" } else { "" }),
         Op::PlaySound(c) => format!("play sound {}", constant_text(chunk, *c)),
         Op::PlayMusic(c) => format!("play music {}", constant_text(chunk, *c)),
         Op::StopMusic => "stop music".into(),

@@ -1,7 +1,7 @@
 //! A big world with many chasers must stay fast. Run it with:
 //! `cargo test --release -p monsoon --test stress -- --ignored`
 
-use monsoon::{ast::Key, compile::compile, game::*};
+use monsoon::{ast::Key, compile::compile, engine::GroupId, game::*};
 use std::time::Instant;
 
 #[test]
@@ -27,7 +27,7 @@ fn two_hundred_chasers_in_a_big_world() {
         }
     }
     rows[SIZE / 2][5] = '@';
-    // 200 slimes, 4 tiles apart, in the middle and at the right of the world.
+    // 200 slimes, 11 tiles apart across and 14 down, in the middle and at the right of the world.
     let mut slimes = 0;
     'outer: for y in (10..SIZE - 5).step_by(14) {
         for x in (40..SIZE - 5).step_by(11) {
@@ -47,17 +47,30 @@ fn two_hundred_chasers_in_a_big_world() {
         src.extend(row.iter());
         src.push('\n');
     }
-    src.push_str("hero moves with arrow keys\nslime chases hero\ncamera follows hero\n");
+    src.push_str("hero moves with arrow keys\nslime chases hero\ncamera follows hero\nwhen hero touches a slime\n    score = 1\n");
     let program = compile(&src).unwrap_or_else(|e| panic!("line {}: {}", e.line, e.message));
     let mut game = Game::new(&program, Box::new(|| 0.0));
     let start = Instant::now();
     let mut drawn = 0;
+    let at = |game: &Game| -> (f64, Vec<(f64, f64)>) {
+        let e = game.engine();
+        let hero = e.thing(e.members(GroupId(2))[0]).x;
+        (hero, e.members(GroupId(1)).iter().map(|&t| (e.thing(t).x, e.thing(t).y)).collect())
+    };
+    let (hero_before, slimes_before) = at(&game);
+    let mut last = GameState::Running;
     for _ in 0..600 {
         let out = game.frame(&FrameInput { dt: 1.0 / 60.0, keys_down: vec![Key::Right], clicks: vec![] });
         assert!(!matches!(out.state, GameState::Failed(_)), "{:?}", out.state);
         drawn += out.draw.len();
+        last = out.state;
     }
     let seconds = start.elapsed().as_secs_f64();
     println!("600 frames took {seconds:.3} s, drew {drawn} items");
+    // The game really ran: still going, the hero walked, and the slimes came towards it.
+    assert!(matches!(last, GameState::Running), "{last:?}");
+    let (hero_after, slimes_after) = at(&game);
+    assert!(hero_after > hero_before, "hero did not move: {hero_before} -> {hero_after}");
+    assert!(slimes_after != slimes_before, "no slime moved");
     assert!(seconds < 3.0, "600 frames took {seconds:.3} s");
 }

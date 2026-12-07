@@ -240,7 +240,8 @@ fn walk_around_walks_and_stops_at_the_edges_of_the_screen() {
     }
     let start = knight(&tick(&mut game, 1.0 / 60.0, &[])).unwrap();
     assert!(start.0 > 32.0 * 1.0, "{start:?}");
-    // Hold Left and Up for a long time: the screen's edges stop the knight.
+    // Hold Left and Up for a long time: the screen's edges stop the knight with its centre 16 pixels
+    // (half a tile) in from each side.
     let mut out = tick(&mut game, 1.0 / 60.0, &[]);
     for _ in 0..600 {
         out = tick(&mut game, 1.0 / 60.0, &[Key::Left, Key::Up]);

@@ -366,6 +366,17 @@ impl Parser<'_> {
         if t.kind == TokenKind::Name {
             return self.name_statement();
         }
+        if t.kind == TokenKind::Word
+            && t.value == "that"
+            && self.peek_at(1).kind == TokenKind::Name
+            && self.behaviour_word_at(2)
+        {
+            // `that slime stops`: `that` is the thing, the same as anywhere else.
+            let (thing, _) = self.primary()?;
+            let behaviour = self.behaviour(line)?;
+            self.end_of_line()?;
+            return Ok(Stmt { line, kind: StmtKind::Behave { thing, behaviour } });
+        }
         if t.kind != TokenKind::Word {
             return Err(self.not_understood_at(self.index(0)));
         }
@@ -742,7 +753,11 @@ impl Parser<'_> {
 
     /// Is the next word one that gives a thing a behaviour?
     fn at_behaviour_word(&self) -> bool {
-        let t = self.peek();
+        self.behaviour_word_at(0)
+    }
+
+    fn behaviour_word_at(&self, ahead: usize) -> bool {
+        let t = self.peek_at(ahead);
         t.kind == TokenKind::Word && matches!(t.value.as_str(), "moves" | "chases" | "follows" | "wanders" | "stops")
     }
 

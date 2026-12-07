@@ -303,6 +303,13 @@ impl Engine {
 
     /// Adds a shape and returns its id.
     pub fn make(&mut self, kind: ShapeKind, colour: Colour, size: f64, x: f64, y: f64, text: String) -> ThingId {
+        self.make_on(kind, colour, size, x, y, text, false)
+    }
+
+    /// Adds a shape, fixed to the screen when `on_screen` (such a shape is placed exactly, not
+    /// kept inside the world).
+    #[allow(clippy::too_many_arguments)]
+    pub fn make_on(&mut self, kind: ShapeKind, colour: Colour, size: f64, x: f64, y: f64, text: String, on_screen: bool) -> ThingId {
         let mut thing = Thing {
             kind,
             colour,
@@ -316,15 +323,18 @@ impl Engine {
             flip: false,
             group: None,
             solid: false,
-            on_screen: false,
+            on_screen,
             speed: DEFAULT_SPEED,
             behaviour: None,
             detour: Detour::default(),
             label: None,
         };
-        // Placed exactly, then kept inside the world's edges (made is not moved).
-        let (hw, hh) = thing.half_extent();
-        (thing.x, thing.y) = keep_inside(Box2 { x, y, hw, hh }, self.world_size());
+        // Placed exactly, then kept inside the world's edges (made is not moved). A thing on the
+        // screen is not in the world, so it keeps the place it was given.
+        if !on_screen {
+            let (hw, hh) = thing.half_extent();
+            (thing.x, thing.y) = keep_inside(Box2 { x, y, hw, hh }, self.world_size());
+        }
         self.things.push(thing);
         self.cells.push(None);
         ThingId((self.things.len() - 1) as u32)
@@ -770,7 +780,12 @@ impl Engine {
 
     /// Adds a picture (in a `size` by `size` box) and returns its id.
     pub fn make_picture(&mut self, picture: PictureId, size: f64, x: f64, y: f64) -> ThingId {
-        let id = self.make(ShapeKind::Picture, Colour::White, size, x, y, String::new());
+        self.make_picture_on(picture, size, x, y, false)
+    }
+
+    /// As `make_picture`, fixed to the screen when `on_screen`.
+    pub fn make_picture_on(&mut self, picture: PictureId, size: f64, x: f64, y: f64, on_screen: bool) -> ThingId {
+        let id = self.make_on(ShapeKind::Picture, Colour::White, size, x, y, String::new(), on_screen);
         self.thing_mut(id).picture = Some(picture);
         id
     }
@@ -849,24 +864,35 @@ impl Engine {
         self.background = c;
     }
 
-    /// Do two shapes overlap? Just meeting does not count; removed shapes never touch.
+    /// Do two shapes overlap? Just meeting does not count, unless one of them is solid (solid things
+    /// stop flush against what they meet); removed shapes never touch.
     pub fn touching(&self, a: ThingId, b: ThingId) -> bool {
         let (a, b) = (self.thing(a), self.thing(b));
         if a.removed || b.removed || a.on_screen || b.on_screen {
             return false;
         }
+        // Solid things stop flush against each other, so for them meeting counts as touching.
+        let slack = if a.solid || b.solid { crate::moving::EPS } else { 0.0 };
         let circle = |t: &Thing| t.kind == ShapeKind::Circle;
         match (circle(a), circle(b)) {
             (true, true) => {
                 let (dx, dy) = (a.x - b.x, a.y - b.y);
-                let reach = (a.size + b.size) / 2.0;
-                dx * dx + dy * dy < reach * reach
+                let reach = (a.size + b.size) / 2.0 + slack;
+                if slack > 0.0 {
+                    dx * dx + dy * dy <= reach * reach
+                } else {
+                    dx * dx + dy * dy < reach * reach
+                }
             }
-            (true, false) => circle_touches_box(a, b),
-            (false, true) => circle_touches_box(b, a),
+            (true, false) => circle_touches_box(a, b, slack),
+            (false, true) => circle_touches_box(b, a, slack),
             (false, false) => {
                 let ((aw, ah), (bw, bh)) = (a.half_extent(), b.half_extent());
-                (a.x - b.x).abs() < aw + bw && (a.y - b.y).abs() < ah + bh
+                if slack > 0.0 {
+                    (a.x - b.x).abs() <= aw + bw + slack && (a.y - b.y).abs() <= ah + bh + slack
+                } else {
+                    (a.x - b.x).abs() < aw + bw && (a.y - b.y).abs() < ah + bh
+                }
             }
         }
     }
@@ -957,13 +983,17 @@ impl Engine {
 }
 
 /// Does a circle overlap a box shape? Distance to the nearest box point < radius.
-fn circle_touches_box(c: &Thing, b: &Thing) -> bool {
+fn circle_touches_box(c: &Thing, b: &Thing, slack: f64) -> bool {
     let (w, h) = b.half_extent();
     let nx = c.x.clamp(b.x - w, b.x + w);
     let ny = c.y.clamp(b.y - h, b.y + h);
     let (dx, dy) = (c.x - nx, c.y - ny);
-    let r = c.size / 2.0;
-    dx * dx + dy * dy < r * r
+    let r = c.size / 2.0 + slack;
+    if slack > 0.0 {
+        dx * dx + dy * dy <= r * r
+    } else {
+        dx * dx + dy * dy < r * r
+    }
 }
 
 /// Is a point (in tiles) inside a shape?

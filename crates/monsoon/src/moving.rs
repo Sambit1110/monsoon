@@ -46,7 +46,7 @@ pub fn edge_delta(mover: Box2, delta: f64, axis: Axis, world: (f64, f64)) -> f64
 
 /// Boxes closer than this count as just meeting, so a last-bit rounding error never decides
 /// whether a thing is blocked or walks through.
-const EPS: f64 = 1e-9;
+pub const EPS: f64 = 1e-9;
 
 /// The distance a box may move along one axis: `delta` cut short by the world's edges and by
 /// the first solid box in its path, so it stops flush against it. Solid boxes that the mover

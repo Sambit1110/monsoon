@@ -10,6 +10,7 @@ use crate::engine::{DrawItem, Engine, GroupId, SoundCmd, ThingId};
 use crate::errors::{MonsoonError, format_error};
 use crate::host::Host;
 use crate::value::{Group, Value};
+use std::collections::HashSet;
 use crate::vm::{TaskId, Step, Vm};
 
 /// Instructions one task may run in one frame.
@@ -104,7 +105,7 @@ struct EventState {
     /// `every`: the game time of the next firing.
     next_due: f64,
     /// `touches`: the pairs that were touching at the last check.
-    touching: Vec<Pair>,
+    touching: HashSet<Pair>,
     /// `touches` and `clicked`: the run that has not finished yet, for each pair.
     pair_runs: Vec<(Pair, TaskId)>,
 }
@@ -177,7 +178,7 @@ impl<'p> Game<'p> {
             events: program
                 .events
                 .iter()
-                .map(|_| EventState { running: None, next_due: 0.0, touching: Vec::new(), pair_runs: Vec::new() })
+                .map(|_| EventState { running: None, next_due: 0.0, touching: HashSet::new(), pair_runs: Vec::new() })
                 .collect(),
             held: Vec::new(),
             log: Vec::new(),
@@ -420,8 +421,9 @@ impl<'p> Game<'p> {
                     }
                 }
             }
+            // `now` keeps its order, so events start in a steady order; the set makes each lookup quick.
             let began: Vec<Pair> = now.iter().copied().filter(|p| !self.events[i].touching.contains(p)).collect();
-            self.events[i].touching = now;
+            self.events[i].touching = now.into_iter().collect();
             for pair in began {
                 self.start_pair(i, pair);
             }
