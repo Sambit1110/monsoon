@@ -93,8 +93,19 @@ fn message_box(text: &str, lb: &Letterbox) {
 /// The most lines of text a speech box shows.
 const SPEECH_LINES: usize = 4;
 
+/// The longest start of `text` that `fits` with `...` after it, then the `...` (three ASCII
+/// dots, which every font has).
+fn cut_with_dots(text: &str, fits: impl Fn(&str) -> bool) -> String {
+    let mut shown = text.to_string();
+    while !shown.is_empty() && !fits(&format!("{shown}...")) {
+        shown.pop();
+    }
+    shown.push_str("...");
+    shown
+}
+
 /// The speech box: a dark box with a light border, the name (if any) in yellow at the top left,
-/// then the text wrapped, at most 4 lines, a cut line ending in `…`.
+/// then the text wrapped, at most 4 lines, a cut line ending in `...`.
 fn speech_box(name: Option<&str>, text: &str, lb: &Letterbox) {
     let s = lb.scale;
     let (bx, by, bw, bh) = SPEECH_BOX;
@@ -113,10 +124,7 @@ fn speech_box(name: Option<&str>, text: &str, lb: &Letterbox) {
     if lines.len() > SPEECH_LINES {
         lines.truncate(SPEECH_LINES);
         let last = &mut lines[SPEECH_LINES - 1];
-        while !last.is_empty() && measure_text(&format!("{last}…"), None, font_size, 1.0).width > max_w {
-            last.pop();
-        }
-        last.push('…');
+        *last = cut_with_dots(last, |t| measure_text(t, None, font_size, 1.0).width <= max_w);
     }
     for (i, line) in lines.iter().enumerate() {
         draw_text(line, x + pad, baseline + line_h * i as f32, font_size as f32, WHITE);
@@ -140,10 +148,7 @@ fn choice_box(name: Option<&str>, text: Option<&str>, options: &[String], select
         let mut shown = option.clone();
         let max_w = w - 16.0 * s;
         if measure_text(&shown, None, font_size as u16, 1.0).width > max_w {
-            while !shown.is_empty() && measure_text(&format!("{shown}…"), None, font_size as u16, 1.0).width > max_w {
-                shown.pop();
-            }
-            shown.push('…');
+            shown = cut_with_dots(&shown, |t| measure_text(t, None, font_size as u16, 1.0).width <= max_w);
         }
         draw_text(&shown, x + 8.0 * s, y + 19.0 * s, font_size, WHITE);
     }
@@ -623,6 +628,15 @@ mod tests {
             plan_sounds(&mut music, &[SoundCmd::StopMusic, SoundCmd::Music(b)]),
             vec![SoundAction::StopMusic, SoundAction::StartMusic(2)]
         );
+    }
+
+    #[test]
+    fn a_cut_line_ends_in_three_dots() {
+        // Three ASCII dots, which every font has.
+        let fits = |s: &str| s.chars().count() <= 6;
+        assert_eq!(cut_with_dots("abcdefgh", fits), "abc...");
+        assert_eq!(cut_with_dots("ab", fits), "ab...");
+        assert_eq!(cut_with_dots("abcdefgh", |_: &str| false), "...");
     }
 
     #[test]
