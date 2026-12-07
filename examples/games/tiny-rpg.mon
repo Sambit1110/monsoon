@@ -1,0 +1,49 @@
+# A tiny RPG: talk to the old man, find the cave, and beware the slimes.
+area village
+    TTTTTTTTTTTTTTTTTTTT
+    T....c.............T
+    T.@......o.........1
+    T.........c........T
+    TTTTTTTTTTTTTTTTTTTT
+
+area cave
+    RRRRRRRRRRRRRRRRRRRR
+    1.......s.........cR
+    R....c.......s.....R
+    RRRRRRRRRRRRRRRRRRRR
+
+T is tree, solid
+R is rock, solid
+c is coin
+s is slime
+o is old_man
+@ is hero, picture knight
+
+score = 0
+has_sword = no
+hero moves with arrow keys
+camera follows hero
+slime chases hero
+label = text "Coins: 0" on screen at 1, 1
+
+when hero touches a coin
+    remove that coin
+    score = score + 1
+    text of label = "Coins: " + score
+    play sound coin
+
+when hero talks to old_man
+    say "The cave to the east is full of slimes."
+    answer = choose "Give me a sword", "Bye"
+    if answer is "Give me a sword"
+        say "Take it. Be careful!"
+        has_sword = yes
+
+when hero touches a slime
+    if has_sword
+        remove that slime
+        play sound hit
+    else
+        say "Ouch! The slime got you."
+        print "You collected " + score + " coins"
+        stop

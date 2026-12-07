@@ -328,3 +328,191 @@ fn slime_forest_collects_a_coin_and_then_a_slime_catches_the_hero() {
     assert_eq!(lines, vec!["The slime got you! You collected 1 coins".to_string()]);
     assert_eq!(last.state, GameState::Stopped);
 }
+
+// ---- tiny-rpg ----
+
+/// A scripted play-through of the tiny RPG. `log` gets each new speech or choice box, each sound,
+/// each printed line, each change of the label and each change of area, in frame order.
+struct Rpg<'a> {
+    game: Game<'a>,
+    log: Vec<String>,
+    last_box: Option<String>,
+    last_label: Option<String>,
+    last_area: AreaId,
+    state: GameState,
+}
+
+impl<'a> Rpg<'a> {
+    fn new(program: &'a monsoon::bytecode::Program) -> Rpg<'a> {
+        let mut game = new_game(program);
+        tick(&mut game, 0.0, &[]);
+        let last_area = game.engine().area();
+        Rpg { game, log: Vec::new(), last_box: None, last_label: None, last_area, state: GameState::Running }
+    }
+
+    fn step(&mut self, keys: &[Key]) {
+        let out = tick(&mut self.game, 1.0 / 60.0, keys);
+        not_failed(&out, "tiny-rpg");
+        for s in &out.sounds {
+            let SoundCmd::Play(id) = s else { continue };
+            self.log.push(format!("sound {}", BUILTIN_SOUNDS[id.0 as usize]));
+        }
+        for line in &out.printed {
+            self.log.push(format!("print {line}"));
+        }
+        let mut shown = None;
+        let mut label = None;
+        for d in &out.draw {
+            match d {
+                DrawItem::Speech { name, text } => shown = Some(format!("say [{}] {text}", name.as_deref().unwrap_or(""))),
+                DrawItem::Choices { name, text, options, .. } => {
+                    shown = Some(format!("choose [{}] {} {:?}", name.as_deref().unwrap_or(""), text.as_deref().unwrap_or(""), options))
+                }
+                DrawItem::Text { text, .. } if text.starts_with("Coins: ") => label = Some(text.clone()),
+                _ => {}
+            }
+        }
+        if shown != self.last_box {
+            if let Some(b) = &shown {
+                self.log.push(b.clone());
+            }
+            self.last_box = shown;
+        }
+        if label.is_some() && label != self.last_label {
+            self.log.push(format!("label {}", label.as_ref().unwrap()));
+            self.last_label = label;
+        }
+        let area = self.game.engine().area();
+        if area != self.last_area {
+            self.log.push(format!("area {}", self.game.engine().area_name(area)));
+            self.last_area = area;
+        }
+        self.state = out.state;
+    }
+
+    fn hero(&self) -> (f64, f64) {
+        let t = self.game.engine().thing(self.game.engine().hero().expect("a hero"));
+        (t.x, t.y)
+    }
+
+    /// Hold `key` until `done` says the hero has arrived, in at most `max` frames.
+    fn walk(&mut self, key: Key, max: usize, done: impl Fn(&Rpg) -> bool) {
+        for _ in 0..max {
+            if done(self) {
+                return;
+            }
+            self.step(&[key]);
+        }
+        panic!("the hero never arrived: at {:?} in {:?}", self.hero(), self.log);
+    }
+
+    fn wait(&mut self, frames: usize) {
+        for _ in 0..frames {
+            self.step(&[]);
+        }
+    }
+
+    /// A fresh press of `key`: let go, press, let go.
+    fn press(&mut self, key: Key) {
+        self.step(&[]);
+        self.step(&[key]);
+        self.step(&[]);
+    }
+
+    /// Collect the village coin at 6, 2 and walk to the old man, facing him.
+    fn to_the_old_man(&mut self) {
+        self.walk(Key::Up, 100, |r| r.hero().1 <= 2.0);
+        self.walk(Key::Right, 200, |r| r.hero().0 >= 7.0);
+        self.walk(Key::Down, 100, |r| r.hero().1 >= 3.0);
+        self.walk(Key::Right, 200, |r| r.hero().0 >= 8.5);
+        self.wait(2);
+    }
+
+    /// Hold `key` until the hero has gone through a door into the other area.
+    fn through(&mut self, key: Key) {
+        let from = self.last_area;
+        self.walk(key, 600, |r| r.last_area != from);
+        self.wait(2);
+    }
+
+    /// Walk from the old man to the village door, keeping off the coin at 11, 4.
+    fn to_the_village_door(&mut self) {
+        self.walk(Key::Up, 100, |r| r.hero().1 <= 2.2);
+        self.walk(Key::Right, 400, |r| r.hero().0 >= 18.0);
+        self.walk(Key::Down, 100, |r| r.hero().1 >= 3.0);
+        self.through(Key::Right);
+    }
+}
+
+fn strings(lines: &[&str]) -> Vec<String> {
+    lines.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn tiny_rpg_plays_through() {
+    let program = load("tiny-rpg");
+    let mut rpg = Rpg::new(&program);
+    rpg.to_the_old_man();
+    rpg.press(Key::Space); // opens the first box
+    rpg.press(Key::Space); // closes it, and the choice shows
+    rpg.press(Key::Space); // the first button, "Give me a sword"
+    rpg.press(Key::Space); // closes "Take it. Be careful!"
+    assert_eq!(rpg.state, GameState::Running);
+    rpg.to_the_village_door();
+    // Both slimes come to the hero; each one is removed.
+    rpg.wait(600);
+    rpg.walk(Key::Down, 100, |r| r.hero().1 >= 3.0);
+    rpg.walk(Key::Right, 400, |r| r.hero().0 >= 6.0);
+    rpg.wait(2);
+    rpg.walk(Key::Up, 100, |r| r.hero().1 <= 2.0);
+    rpg.through(Key::Left);
+    assert_eq!(
+        rpg.log,
+        strings(&[
+            "label Coins: 0",
+            "sound coin",
+            "label Coins: 1",
+            "say [old man] The cave to the east is full of slimes.",
+            "choose [old man] The cave to the east is full of slimes. [\"Give me a sword\", \"Bye\"]",
+            "say [old man] Take it. Be careful!",
+            "sound door",
+            "area cave",
+            "sound hit",
+            "sound hit",
+            "sound coin",
+            "label Coins: 2",
+            "sound door",
+            "area village",
+        ])
+    );
+}
+
+#[test]
+fn tiny_rpg_without_the_sword_ends() {
+    let program = load("tiny-rpg");
+    let mut rpg = Rpg::new(&program);
+    rpg.to_the_old_man();
+    rpg.press(Key::Space); // opens the first box
+    rpg.press(Key::Space); // closes it, and the choice shows
+    rpg.step(&[Key::Down]);
+    rpg.press(Key::Space); // the second button, "Bye"
+    rpg.to_the_village_door();
+    rpg.wait(600); // a slime reaches the hero and the box stays up
+    assert_eq!(rpg.state, GameState::Running);
+    rpg.press(Key::Space);
+    assert_eq!(rpg.state, GameState::Stopped);
+    assert_eq!(
+        rpg.log,
+        strings(&[
+            "label Coins: 0",
+            "sound coin",
+            "label Coins: 1",
+            "say [old man] The cave to the east is full of slimes.",
+            "choose [old man] The cave to the east is full of slimes. [\"Give me a sword\", \"Bye\"]",
+            "sound door",
+            "area cave",
+            "say [] Ouch! The slime got you.",
+            "print You collected 1 coins",
+        ])
+    );
+}

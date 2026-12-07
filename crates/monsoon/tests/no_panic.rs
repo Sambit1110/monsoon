@@ -534,3 +534,161 @@ fn random_world_programs_never_panic_the_driver() {
     assert!(compiled >= 100, "only {compiled} world programs compiled");
     assert!(with_world >= 50, "only {with_world} had a world");
 }
+
+// ---- areas and talking ----
+
+/// One area map: random rows, with `doors` (digits) put on some of them.
+fn area_block(rng: &mut Rng, name: &str, doors: &[char]) -> String {
+    let width = 3 + rng.below(12);
+    let height = 2 + rng.below(6);
+    let mut rows: Vec<Vec<char>> = (0..height)
+        .map(|_| {
+            (0..width)
+                .map(|_| match rng.below(500) {
+                    0 => rng.pick(&["1", "2"]),
+                    _ => rng.pick(&["T", ".", "c", "@", "~", " ", ".", ".", "T"]),
+                }
+                .chars()
+                .next()
+                .unwrap())
+                .collect()
+        })
+        .collect();
+    // A row that starts with a space would only move the whole map's indent.
+    for row in rows.iter_mut() {
+        if row[0] == ' ' {
+            row[0] = '.';
+        }
+    }
+    for &d in doors {
+        let (r, c) = (rng.below(height), rng.below(width));
+        rows[r][c] = d;
+    }
+    let mut out = format!("area {name}\n");
+    for row in rows {
+        out.push_str("    ");
+        out.extend(row);
+        out.push('\n');
+    }
+    out
+}
+
+fn talk_statement(rng: &mut Rng, out: &mut String, indent: &str) {
+    let area = |rng: &mut Rng| rng.pick(&["village", "cave", "castle", "vilage", "nowhere"]);
+    let line = match rng.below(9) {
+        0 => format!("say {}", rng.pick(&["\"Hello\"", "n", "\"\"", "1 + 1", "list 1, 2"])),
+        1 => format!("go to {}", area(rng)),
+        2 => {
+            let count = 1 + rng.below(7);
+            let items: Vec<String> = (0..count).map(|i| format!("\"c{i}\"")).collect();
+            format!("answer = choose {}", items.join(", "))
+        }
+        3 => "answer = choose list 1, 2, 3".to_string(),
+        4 => "answer = choose list 1".to_string(),
+        5 => "if answer is \"c1\"\n".to_string() + indent + "    say \"One\"",
+        6 => format!("print {}", rng.pick(&["answer", "n", "\"hi\""])),
+        7 => "n = n + 1".to_string(),
+        _ => format!("move hero {} {}", rng.pick(&["left", "right", "up", "down"]), rng.pick(&["1", "2", "0.3"])),
+    };
+    out.push_str(indent);
+    out.push_str(&line);
+    out.push('\n');
+}
+
+fn area_source(rng: &mut Rng) -> String {
+    let mut src = String::new();
+    src.push_str("T is tree, solid\n~ is water, solid\nc is coin\n@ is hero, picture knight\n");
+    src.push_str("s is slime\no is old_man\n");
+    let count = 1 + rng.below(3);
+    let names = ["village", "cave", "castle"];
+    for i in 0..count {
+        // Door 1 joins areas 0 and 1, door 2 joins areas 1 and 2; one time in six a door is broken.
+        let mut doors = Vec::new();
+        if (i < 2 && count > 1) && rng.below(6) != 0 {
+            doors.push('1');
+        }
+        if count == 3 && (i == 1 || i == 2) && rng.below(6) != 0 {
+            doors.push('2');
+        }
+        let name = if rng.below(25) == 0 { names[0] } else { names[i] };
+        src.push_str(&area_block(&mut *rng, name, &doors));
+        if rng.below(3) == 0 {
+            src.push_str("    o.s\n");
+        }
+        src.push('\n');
+    }
+    src.push_str("n = 0\nanswer = 0\n");
+    if rng.below(10) != 0 {
+        src.push_str("hero moves with arrow keys\n");
+    }
+    if rng.below(3) == 0 {
+        src.push_str("slime chases hero\n");
+    }
+    for _ in 0..rng.below(3) {
+        talk_statement(&mut *rng, &mut src, "");
+    }
+    for _ in 0..(1 + rng.below(4)) {
+        let head = match rng.below(6) {
+            0 => format!("when hero enters {}", rng.pick(&["village", "cave", "castle", "cavee"])),
+            1 => "when hero talks to old_man".to_string(),
+            2 => "when hero talks to slime".to_string(),
+            3 => "when hero touches a slime".to_string(),
+            4 => "when space key".to_string(),
+            _ => "when hero touches a coin".to_string(),
+        };
+        src.push_str(&head);
+        src.push('\n');
+        for _ in 0..(1 + rng.below(3)) {
+            talk_statement(&mut *rng, &mut src, "    ");
+        }
+    }
+    src
+}
+
+#[test]
+fn random_area_and_talking_programs_never_panic_the_driver() {
+    let mut rng = Rng(SEED ^ 0x7a1c_0ffe_e5ee_d123);
+    let (mut compiled, mut with_areas) = (0, 0);
+    for _ in 0..900 {
+        let src = area_source(&mut rng);
+        let program = match compile(&src) {
+            Ok(p) => p,
+            Err(e) if e.message == OUR_BUG => panic!("compile gave the bug message:\n{src}"),
+            Err(_) => continue,
+        };
+        compiled += 1;
+        with_areas += usize::from(src.contains("area "));
+        let mut frame_rng = Rng(rng.next());
+        let mut randoms = Rng(rng.next());
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut game = Game::with_names(&program, AssetNames::builtin(), Box::new(move || (randoms.next() % 1000) as f64 / 1000.0));
+            for _ in 0..180 {
+                let mut keys_down = Vec::new();
+                for key in [Key::Left, Key::Right, Key::Up, Key::Down, Key::Space, Key::Space] {
+                    if frame_rng.below(3) == 0 {
+                        keys_down.push(key);
+                    }
+                }
+                let clicks = if frame_rng.below(8) == 0 {
+                    vec![(frame_rng.below(700) as f64, frame_rng.below(520) as f64)]
+                } else {
+                    Vec::new()
+                };
+                let dt = frame_rng.below(250) as f64 / 1000.0;
+                let out = game.frame(&FrameInput { dt, keys_down, clicks });
+                if let GameState::Failed(e) = &out.state {
+                    return if e.message == OUR_BUG { Err("the driver gave the bug message") } else { Ok(()) };
+                }
+            }
+            Ok(())
+        }));
+        match result {
+            Err(_) => panic!("a panic escaped the game driver:\n--- source ---\n{src}"),
+            Ok(Err(why)) => panic!("{why}:\n--- source ---\n{src}"),
+            Ok(Ok(())) => {}
+        }
+    }
+    println!("random_area_programs: compiled {compiled} of 900, {with_areas} with areas");
+    assert!(compiled >= 150, "only {compiled} area programs compiled");
+    assert!(with_areas >= 100, "only {with_areas} had areas");
+}
