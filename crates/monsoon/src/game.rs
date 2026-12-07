@@ -6,7 +6,7 @@
 use crate::assets::{AssetNames, PictureId};
 use crate::ast::Key;
 use crate::bytecode::{Other, Program, Trigger, World};
-use crate::engine::{DrawItem, Engine, GroupId, SoundCmd, ThingId};
+use crate::engine::{AreaId, DrawItem, Engine, GroupId, SoundCmd, ThingId};
 use crate::errors::{MonsoonError, format_error};
 use crate::host::Host;
 use crate::value::{Group, Value};
@@ -212,6 +212,9 @@ impl<'p> Game<'p> {
         let ended = self.run_all(&mut printed);
         if !matches!(ended, Some(GameState::Stopped | GameState::Failed(_))) {
             self.engine.update(dt, &input.keys_down, &mut *self.random);
+            self.engine.check_doors();
+            // `when … enters` will start from these; for now they are dropped.
+            self.engine.take_arrivals();
         }
         if ended.is_none() && self.events_started {
             self.check_touches();
@@ -452,12 +455,10 @@ impl<'p> Game<'p> {
     }
 }
 
-/// Builds the map's world in the engine: one group for each distinct slot, one thing for each
-/// tile (with its own legend line's picture and solidity), and grass as the ground.
+/// Builds every area in the engine, in written order: one group for each distinct slot, then
+/// for each area one thing for each tile (with its own legend line's picture and solidity), its
+/// doors, its start tile and grass as its ground. The game starts in the first area.
 fn build_world(world: &World, engine: &mut Engine, vm: &mut Vm) {
-    // Only the first area is built for now.
-    let Some(area) = world.areas.first() else { return };
-    engine.set_world(area.width, area.height);
     // The engine group of each legend line.
     let mut ids: Vec<GroupId> = Vec::new();
     let mut slots: Vec<(u32, GroupId)> = Vec::new();
@@ -466,25 +467,39 @@ fn build_world(world: &World, engine: &mut Engine, vm: &mut Vm) {
             ids.push(*id);
             continue;
         }
-        let tiles = area
-            .tiles
-            .iter()
-            .filter(|t| world.groups.get(t.group as usize).is_some_and(|g| g.slot == info.slot))
-            .count();
-        let id = engine.add_group(&info.name, picture_of(engine, &info.picture), info.solid, tiles == 1);
+        // Two legend lines with one name make one group: count its tiles in every area.
+        let lines: Vec<usize> = (0..world.groups.len()).filter(|&i| world.groups[i].slot == info.slot).collect();
+        let single = if lines.len() == 1 {
+            info.single
+        } else {
+            let tiles = world.areas.iter().flat_map(|a| &a.tiles).filter(|t| lines.contains(&(t.group as usize)));
+            tiles.count() == 1
+        };
+        let id = engine.add_group(&info.name, picture_of(engine, &info.picture), info.solid, single);
         vm.set_global(info.slot, Value::Group(Group { id, name: info.name.as_str().into() }));
         slots.push((info.slot, id));
         ids.push(id);
     }
-    for tile in &area.tiles {
-        let (Some(info), Some(&group)) = (world.groups.get(tile.group as usize), ids.get(tile.group as usize)) else {
-            continue;
-        };
-        let picture = picture_of(engine, &info.picture);
-        engine.add_tile(group, picture, info.solid, tile.x as f64, tile.y as f64);
-    }
     let grass = engine.names().picture("grass");
-    engine.set_ground(grass);
+    for area in &world.areas {
+        let here = engine.add_area(&area.name, area.width, area.height);
+        engine.set_area(here);
+        for tile in &area.tiles {
+            let (Some(info), Some(&group)) = (world.groups.get(tile.group as usize), ids.get(tile.group as usize)) else {
+                continue;
+            };
+            let picture = picture_of(engine, &info.picture);
+            engine.add_tile(group, picture, info.solid, tile.x as f64, tile.y as f64);
+        }
+        for door in &area.doors {
+            engine.add_door(door.digit, door.x, door.y);
+        }
+        if let Some((x, y)) = area.start {
+            engine.set_start(x, y);
+        }
+        engine.set_ground(grass);
+    }
+    engine.set_area(AreaId(0));
 }
 
 fn picture_of(engine: &Engine, name: &str) -> Option<PictureId> {

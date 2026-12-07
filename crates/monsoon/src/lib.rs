@@ -1,3 +1,4 @@
+pub mod areas;
 pub mod assets;
 pub mod ast;
 pub mod bytecode;
