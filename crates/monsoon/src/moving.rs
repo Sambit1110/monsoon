@@ -133,12 +133,14 @@ pub fn chase_axis(dx: f64, dy: f64) -> Axis {
     if dx.abs() >= dy.abs() { Axis::X } else { Axis::Y }
 }
 
-/// How long a chaser moves along the other axis after a blocked step, in seconds.
-pub const DETOUR_SECONDS: f64 = 0.5;
+/// The longest a chaser keeps going along a wall, in seconds.
+pub const DETOUR_SECONDS: f64 = 3.0;
 
-/// A chaser's detour: which axis and way it is going, and how long is left. `left` of 0 means none.
+/// A chaser's detour: the axis it was blocked on, the axis and way it goes instead, and how
+/// long it may keep going. `left` of 0 means none.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Detour {
+    pub primary: Axis,
     pub axis: Axis,
     pub sign: f64,
     pub left: f64,
@@ -146,7 +148,7 @@ pub struct Detour {
 
 impl Default for Detour {
     fn default() -> Self {
-        Detour { axis: Axis::X, sign: 1.0, left: 0.0 }
+        Detour { primary: Axis::X, axis: Axis::Y, sign: 1.0, left: 0.0 }
     }
 }
 
@@ -154,7 +156,7 @@ impl Default for Detour {
 /// right when level with it.
 pub fn detour_toward(axis: Axis, d_other: f64) -> Detour {
     let sign = if d_other == 0.0 { 1.0 } else { toward(d_other) };
-    Detour { axis: across(axis), sign, left: DETOUR_SECONDS }
+    Detour { primary: axis, axis: across(axis), sign, left: DETOUR_SECONDS }
 }
 
 /// The unit direction the held keys point in: opposite keys cancel, and two at right angles

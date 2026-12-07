@@ -345,3 +345,59 @@ fn plain_move_has_no_corner_help() {
     assert_eq!(x, 6.0);
     near(y, 3.3);
 }
+
+fn grid(w: usize, h: usize, marks: &[(char, usize, usize)]) -> String {
+    let mut rows = vec![vec!['.'; w]; h];
+    for &(c, x, y) in marks {
+        rows[y - 1][x - 1] = c;
+    }
+    rows.iter().map(|r| format!("    {}\n", r.iter().collect::<String>())).collect()
+}
+
+fn overlaps_a_solid(g: &Game, who: ThingId) -> bool {
+    let (sx, sy) = pos(g, who);
+    g.engine().members(GroupId(0)).iter().any(|&w| {
+        let (wx, wy) = pos(g, w);
+        (sx - wx).abs() < 1.0 - TOL && (sy - wy).abs() < 1.0 - TOL
+    })
+}
+
+#[test]
+fn chases_goes_around_a_long_wall() {
+    let mut marks = vec![('s', 4, 8), ('@', 12, 8)];
+    marks.extend((5..=11).map(|y| ('W', 8, y)));
+    let src = format!(
+        "W is wall, solid\ns is slime\n@ is hero, picture knight\nworld\n{}slime chases hero\n",
+        grid(15, 15, &marks)
+    );
+    let p = build(&src);
+    let mut g = start(&p, Box::new(|| 0.0));
+    let (slime, hero) = (one(&g, 1), one(&g, 2));
+    let mut reached = false;
+    for _ in 0..600 {
+        frames(&mut g, 1, &[]);
+        assert!(!overlaps_a_solid(&g, slime));
+        if g.engine().touching(slime, hero) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "slime stopped at {:?}", pos(&g, slime));
+}
+
+#[test]
+fn chaser_in_a_dead_end_does_not_panic_or_escape_walls() {
+    let mut marks = vec![('s', 4, 8), ('@', 12, 8)];
+    marks.extend([('W', 3, 7), ('W', 4, 7), ('W', 5, 7), ('W', 3, 9), ('W', 4, 9), ('W', 5, 9), ('W', 5, 8)]);
+    let src = format!(
+        "W is wall, solid\ns is slime\n@ is hero, picture knight\nworld\n{}slime chases hero\n",
+        grid(15, 15, &marks)
+    );
+    let p = build(&src);
+    let mut g = start(&p, Box::new(|| 0.0));
+    let slime = one(&g, 1);
+    for _ in 0..600 {
+        frames(&mut g, 1, &[]);
+        assert!(!overlaps_a_solid(&g, slime), "slime inside a wall at {:?}", pos(&g, slime));
+    }
+}

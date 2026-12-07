@@ -613,8 +613,19 @@ impl Engine {
         let along = |axis: Axis| if axis == Axis::X { dx } else { dy };
         let detour = self.thing(id).detour;
         if detour.left > 0.0 {
-            self.detour_step(id, detour, along(detour.axis), step, dt);
-            return;
+            // Keep going along the wall until a step toward the target is free again.
+            let d = along(detour.primary);
+            if d == 0.0 {
+                self.thing_mut(id).detour = Detour::default();
+            } else {
+                let (forward, slid) = self.walk(id, detour.primary, capped_step(d, step), step);
+                if forward + slid > NO_PROGRESS {
+                    self.thing_mut(id).detour = Detour::default();
+                    return;
+                }
+                self.detour_step(id, detour, along(detour.axis), step, dt);
+                return;
+            }
         }
         let axis = chase_axis(dx, dy);
         let (forward, slid) = self.walk(id, axis, capped_step(along(axis), step), step);
@@ -627,7 +638,11 @@ impl Engine {
     /// A step along the other axis, while a chaser goes around what blocked it.
     fn detour_step(&mut self, id: ThingId, mut detour: Detour, d: f64, step: f64, dt: f64) {
         let delta = if toward(d) == detour.sign { capped_step(d, step) } else { detour.sign * step };
-        self.walk(id, detour.axis, delta, step);
+        let (forward, slid) = self.walk(id, detour.axis, delta, step);
+        if forward + slid <= NO_PROGRESS {
+            // Blocked this way too: go the other way along the wall.
+            detour.sign = -detour.sign;
+        }
         detour.left = (detour.left - dt).max(0.0);
         if detour.left <= 1e-9 {
             detour.left = 0.0;
