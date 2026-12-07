@@ -171,14 +171,33 @@ pub struct Program {
     pub world: Option<World>,
 }
 
-/// A map read from a `world` block. The tile in column `c` of row `r` has `x = c`, `y = r`
-/// (both counted from 1).
+/// The maps read from a `world` block (one unnamed area) or `area` blocks, in written order,
+/// and the groups the legend makes. The area index is the written order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct World {
+    pub areas: Vec<AreaMap>,
+    pub groups: Vec<GroupInfo>,
+}
+
+/// One map. The tile in column `c` of row `r` has `x = c`, `y = r` (both counted from 1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AreaMap {
+    /// The area's name, or `""` for a `world`.
+    pub name: String,
     pub width: u32,
     pub height: u32,
     pub tiles: Vec<Tile>,
-    pub groups: Vec<GroupInfo>,
+    pub doors: Vec<Door>,
+    /// The first `@` in reading order, if the map has one.
+    pub start: Option<(u32, u32)>,
+}
+
+/// A door digit in an area's map, at the tile `x, y` (counted from 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Door {
+    pub digit: u8,
+    pub x: u32,
+    pub y: u32,
 }
 
 /// One map character that is not empty ground.
@@ -199,7 +218,7 @@ pub struct GroupInfo {
     /// A built-in picture name, or a file name as written.
     pub picture: String,
     pub solid: bool,
-    /// True if the legend character appears exactly once in the map.
+    /// True if the legend character makes exactly one tile, counting every area.
     pub single: bool,
 }
 
@@ -321,17 +340,58 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
     })
 }
 
-/// The tiles and groups of the map. One group per legend line, in legend order.
+/// The areas and groups of the maps. One group per legend line, in legend order.
 fn build_world(checked: &CheckedProgram, failed: &mut bool) -> Option<World> {
-    let map = checked.world.as_ref()?;
-    let count = |ch: char| {
-        map.rows
-            .iter()
-            .map(|(_, row)| row.chars().filter(|&c| c == ch).count())
-            .sum::<usize>()
-    };
+    if checked.maps.is_empty() {
+        return None;
+    }
+    // In an `area` program, an `@` makes things only in the first area that has one.
+    let is_area = checked.maps[0].name.is_some();
+    let makes_at = checked
+        .maps
+        .iter()
+        .position(|m| m.rows.iter().any(|(_, r)| r.contains('@')));
+    let mut areas = Vec::new();
+    for (index, map) in checked.maps.iter().enumerate() {
+        let mut tiles = Vec::new();
+        let mut doors = Vec::new();
+        let mut start = None;
+        let mut width = 0;
+        for (r, (_, row)) in map.rows.iter().enumerate() {
+            let columns = row.trim_end_matches(' ').chars().count();
+            for (c, ch) in row.chars().enumerate() {
+                let (x, y) = (c as u32 + 1, r as u32 + 1);
+                if ch == ' ' || ch == '.' {
+                    continue;
+                }
+                if is_area && ch.is_ascii_digit() {
+                    doors.push(Door { digit: ch as u8 - b'0', x, y });
+                    continue;
+                }
+                if is_area && ch == '@' {
+                    start.get_or_insert((x, y));
+                    if makes_at != Some(index) {
+                        continue;
+                    }
+                }
+                match checked.legend.iter().position(|l| l.ch == ch) {
+                    Some(group) => tiles.push(Tile { x, y, group: group as u32 }),
+                    None => *failed = true,
+                }
+            }
+            width = width.max(columns);
+        }
+        areas.push(AreaMap {
+            name: map.name.clone().unwrap_or_default(),
+            width: width as u32,
+            height: map.rows.len() as u32,
+            tiles,
+            doors,
+            start,
+        });
+    }
     let mut groups = Vec::new();
-    for l in &checked.legend {
+    for (i, l) in checked.legend.iter().enumerate() {
         let Some(slot) = checked.globals.iter().position(|n| *n == l.name) else {
             *failed = true;
             continue;
@@ -340,39 +400,16 @@ fn build_world(checked: &CheckedProgram, failed: &mut bool) -> Option<World> {
             Some(AssetSource::BuiltIn(p) | AssetSource::File(p)) => p.clone(),
             None => l.name.clone(),
         };
+        let made = areas.iter().flat_map(|a| &a.tiles).filter(|t| t.group as usize == i).count();
         groups.push(GroupInfo {
             name: l.name.clone(),
             slot: slot as u32,
             picture,
             solid: l.solid,
-            single: count(l.ch) == 1,
+            single: made == 1,
         });
     }
-    let mut tiles = Vec::new();
-    let mut width = 0;
-    for (r, (_, row)) in map.rows.iter().enumerate() {
-        let columns = row.trim_end_matches(' ').chars().count();
-        for (c, ch) in row.chars().enumerate() {
-            if ch == ' ' || ch == '.' {
-                continue;
-            }
-            match checked.legend.iter().position(|l| l.ch == ch) {
-                Some(group) => tiles.push(Tile {
-                    x: c as u32 + 1,
-                    y: r as u32 + 1,
-                    group: group as u32,
-                }),
-                None => *failed = true,
-            }
-        }
-        width = width.max(columns);
-    }
-    Some(World {
-        width: width as u32,
-        height: map.rows.len() as u32,
-        tiles,
-        groups,
-    })
+    Some(World { areas, groups })
 }
 
 /// The listing's header line for an event block.

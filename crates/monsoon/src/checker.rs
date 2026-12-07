@@ -7,7 +7,7 @@ use crate::ast::{
 };
 use crate::bytecode::{FileKind, FileUse};
 use crate::errors::{
-    ADD_GROUP_ONLY, ASK_IN_GAME, EVENT_NESTED, EVENT_SUBJECT, GAMES_ONLY, GROUP_SET, LEGEND_CHAR, LEGEND_MISSING,
+    ADD_GROUP_ONLY, AREA_AND_WORLD, AREA_TWICE, ASK_IN_GAME, DOOR_ALONE, DOOR_MANY, EVENT_NESTED, EVENT_SUBJECT, GAMES_ONLY, GROUP_SET, LEGEND_CHAR, LEGEND_MISSING,
     LEGEND_NEEDS_PICTURE, LEGEND_NO_MAP, LEGEND_TWICE, MUSIC_NONE, MonsoonError, THAT_NOT_GROUP, THAT_OUTSIDE, PICTURE_TYPE, PICTURE_QUOTED, PICTURE_NEEDS_QUOTES, SOUND_QUOTED,
     PICTURE_UNKNOWN, PICTURE_UNKNOWN_HINT, SOUND_TYPE, SOUND_UNKNOWN, SOUND_UNKNOWN_HINT,
 };
@@ -31,7 +31,7 @@ pub struct CheckedProgram {
     /// Every picture and sound file named in quotes, first use only, in source order.
     pub files: Vec<FileUse>,
     /// The map under `world`, if the program has one (already checked).
-    pub world: Option<WorldMap>,
+    pub maps: Vec<WorldMap>,
     /// The legend lines, in source order (already checked).
     pub legend: Vec<Legend>,
 }
@@ -145,12 +145,12 @@ pub fn check(program: Program, source: &str) -> Result<CheckedProgram, MonsoonEr
         legend_names: program.legend.iter().map(|l| l.name.clone()).collect(),
         lines,
     };
-    c.legend(&program.legend, program.world.as_ref())?;
+    c.legend(&program.legend, &program.maps)?;
     // `that` and `add … at` need groups, so without any game they only get the games message.
     let mut early = Scan::default();
     scan_stmts(&program.body, &mut early);
     if !early.game
-        && program.world.is_none()
+        && program.maps.is_empty()
         && let Some((line, word)) = early.group_word
     {
         return Err(MonsoonError::new(line, GAMES_ONLY.replace("{word}", word)));
@@ -159,7 +159,7 @@ pub fn check(program: Program, source: &str) -> Result<CheckedProgram, MonsoonEr
     c.run(&mut body)?;
     let mut found = Scan::default();
     scan_stmts(&body, &mut found);
-    if program.world.is_some() {
+    if !program.maps.is_empty() {
         found.game = true;
     }
     for l in &program.legend {
@@ -197,7 +197,7 @@ pub fn check(program: Program, source: &str) -> Result<CheckedProgram, MonsoonEr
         globals: c.globals,
         is_game: found.game,
         files: found.files,
-        world: program.world,
+        maps: program.maps,
         legend: program.legend,
     })
 }
@@ -432,7 +432,7 @@ struct Checker {
 
 impl Checker {
     /// Check the legend against the map. The first mistake in source order wins.
-    fn legend(&self, legend: &[Legend], world: Option<&WorldMap>) -> Result<(), MonsoonError> {
+    fn legend(&self, legend: &[Legend], maps: &[WorldMap]) -> Result<(), MonsoonError> {
         let mut first: Option<MonsoonError> = None;
         let mut note = |e: MonsoonError| {
             if first.as_ref().is_none_or(|f| e.line < f.line) {
@@ -441,7 +441,7 @@ impl Checker {
         };
         for (i, l) in legend.iter().enumerate() {
             let c = l.ch.to_string();
-            if world.is_none() {
+            if maps.is_empty() {
                 note(MonsoonError::new(
                     l.line,
                     LEGEND_NO_MAP.replace("{c}", &c).replace("{name}", &l.name),
@@ -473,10 +473,27 @@ impl Checker {
                 note(MonsoonError::new(l.line, message));
             }
         }
-        if let Some(world) = world {
-            'rows: for (n, (line, row)) in world.rows.iter().enumerate() {
+        // A program has a `world` or `area` maps, never both; area names are all different.
+        for (i, m) in maps.iter().enumerate() {
+            if m.name.is_some() != maps[0].name.is_some() {
+                note(MonsoonError::new(m.line, AREA_AND_WORLD));
+                break;
+            }
+            if let Some(name) = &m.name
+                && let Some(earlier) = maps[..i].iter().find(|e| e.name.as_ref() == Some(name))
+            {
+                note(MonsoonError::new(
+                    m.line,
+                    AREA_TWICE.replace("{name}", name).replace("{line}", &earlier.line.to_string()),
+                ));
+                break;
+            }
+        }
+        for map in maps {
+            'rows: for (n, (line, row)) in map.rows.iter().enumerate() {
                 for ch in row.chars() {
-                    if ch != ' ' && ch != '.' && !legend.iter().any(|l| l.ch == ch) {
+                    let door = map.name.is_some() && ch.is_ascii_digit();
+                    if ch != ' ' && ch != '.' && !door && !legend.iter().any(|l| l.ch == ch) {
                         let c = ch.to_string();
                         note(MonsoonError::new(
                             *line,
@@ -489,7 +506,7 @@ impl Checker {
                 }
             }
         }
-        first.map_or(Ok(()), Err)
+        first.or_else(|| door_error(maps)).map_or(Ok(()), Err)
     }
 
     /// A name from the legend is a group, so nothing else can be stored in it.
@@ -981,4 +998,35 @@ impl Checker {
         }
         self.file_type(source, true, line)
     }
+}
+
+/// Every door digit goes in exactly two areas, once in each. Gives the first mistake in
+/// source order.
+fn door_error(maps: &[WorldMap]) -> Option<MonsoonError> {
+    let mut first: Option<MonsoonError> = None;
+    for digit in '0'..='9' {
+        // Where the digit is, in reading order: the area index and the row's line.
+        let mut at: Vec<(usize, usize)> = Vec::new();
+        for (a, map) in maps.iter().enumerate() {
+            for (line, row) in &map.rows {
+                at.extend(row.chars().filter(|&c| c == digit).map(|_| (a, *line)));
+            }
+        }
+        let d = digit.to_string();
+        let error = if at.len() == 1 {
+            let area = maps[at[0].0].name.clone().unwrap_or_default();
+            Some(MonsoonError::new(at[0].1, DOOR_ALONE.replace("{d}", &d).replace("{area}", &area)))
+        } else {
+            at.iter()
+                .enumerate()
+                .find(|(i, (a, _))| *i >= 2 || at[..*i].iter().any(|(b, _)| b == a))
+                .map(|(_, (_, line))| MonsoonError::new(*line, DOOR_MANY.replace("{d}", &d)))
+        };
+        if let Some(e) = error
+            && first.as_ref().is_none_or(|f| e.line < f.line)
+        {
+            first = Some(e);
+        }
+    }
+    first
 }

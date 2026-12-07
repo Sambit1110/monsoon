@@ -279,10 +279,12 @@ pub enum StmtKind {
     },
 }
 
-/// The rows of a `world` map: the line `world` is on, and each row with its own line.
+/// The rows of a `world` or `area` map: the line it is on, its name (`None` for `world`), and
+/// each row with its own line.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorldMap {
     pub line: usize,
+    pub name: Option<String>,
     pub rows: Vec<(usize, String)>,
 }
 
@@ -299,6 +301,7 @@ pub struct Legend {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
     pub body: Vec<Stmt>,
-    pub world: Option<WorldMap>,
+    /// The `world` (one map) or the `area` maps, in written order.
+    pub maps: Vec<WorldMap>,
     pub legend: Vec<Legend>,
 }

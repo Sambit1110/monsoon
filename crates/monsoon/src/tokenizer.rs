@@ -1,7 +1,7 @@
 //! Turns Monsoon source text into tokens, with indentation as indent/dedent.
 
 use crate::errors::{
-    MAP_CHAR, MAP_DIGIT, MAP_EMPTY, MAP_HASH, MAP_ROW_INDENT, MAP_TWO, MonsoonError,
+    AREA_EMPTY, AREA_NAME, MAP_CHAR, MAP_DIGIT, MAP_EMPTY, MAP_HASH, MAP_ROW_INDENT, MAP_TWO, MonsoonError,
 };
 use crate::habits::{find_habit, is_combining_mark};
 use crate::tokens::{Token, TokenKind, is_keyword};
@@ -74,17 +74,20 @@ fn tok(kind: TokenKind, value: impl Into<String>, line: usize) -> Token {
 
 /// A map being read: the line `world` is on, how far rows are indented, and how many rows so far.
 struct MapState {
+    /// True for an `area` (digits are doors), false for the `world`.
+    area: bool,
     line: usize,
     edge: Option<usize>,
     rows: usize,
 }
 
 /// Check one row of a map (already cut at the map's left edge), reporting the first bad character.
-fn check_map_row(text: &str, row: usize, line: usize) -> Result<(), MonsoonError> {
+fn check_map_row(text: &str, row: usize, line: usize, doors: bool) -> Result<(), MonsoonError> {
     for c in text.chars() {
         let message = match c {
             ' ' | '.' => continue,
             '#' => MAP_HASH,
+            '0'..='9' if doors => continue,
             '0'..='9' => MAP_DIGIT,
             c if c.is_ascii_graphic() => continue,
             _ => MAP_CHAR,
@@ -109,6 +112,29 @@ fn legend_char(rest: &str) -> Option<char> {
     let is = after.get(..2)?;
     let end_ok = after[2..].chars().next().is_none_or(|n| n == ' ');
     (is.eq_ignore_ascii_case("is") && end_ok).then_some(c)
+}
+
+fn empty_map(area: bool) -> &'static str {
+    if area { AREA_EMPTY } else { MAP_EMPTY }
+}
+
+/// The name in an `area NAME` line, if the line's first word is exactly `area`. A line that
+/// starts with `area` but isn't `area` and one ordinary name is an error.
+fn area_line(text: &str, line: usize) -> Result<Option<String>, MonsoonError> {
+    let mut words = text.split_whitespace();
+    if words.next() != Some("area") {
+        return Ok(None);
+    }
+    let name = words.next().map(str::to_ascii_lowercase);
+    let ordinary = |n: &str| {
+        n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && n.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && !is_keyword(n)
+    };
+    match name {
+        Some(n) if words.next().is_none() && ordinary(&n) => Ok(Some(n)),
+        _ => Err(MonsoonError::new(line, AREA_NAME)),
+    }
 }
 
 pub fn tokenize(source: &str) -> Result<Vec<Token>, MonsoonError> {
@@ -145,12 +171,12 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, MonsoonError> {
                     ));
                 }
                 let row: String = text.chars().skip(edge).collect();
-                check_map_row(&row, m.rows, line)?;
+                check_map_row(&row, m.rows, line, m.area)?;
                 tokens.push(tok(TokenKind::MapRow, row, line));
                 continue;
             }
             if m.rows == 0 {
-                return Err(MonsoonError::new(m.line, MAP_EMPTY));
+                return Err(MonsoonError::new(m.line, empty_map(m.area)));
             }
             map = None;
         }
@@ -163,10 +189,24 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, MonsoonError> {
             }
             world_line = Some(line);
             map = Some(MapState {
+                area: false,
                 line,
                 edge: None,
                 rows: 0,
             });
+        } else if indent.is_empty()
+            && let Some(name) = area_line(without_note(text), line)?
+        {
+            check_indent(indent, line, &mut levels, &mut tokens)?;
+            tokens.push(tok(TokenKind::AreaStart, name, line));
+            tokens.push(tok(TokenKind::Newline, "", line));
+            map = Some(MapState {
+                area: true,
+                line,
+                edge: None,
+                rows: 0,
+            });
+            continue;
         }
         if let Some(habit) = find_habit(without_note(text), line) {
             return Err(habit);
@@ -184,7 +224,7 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, MonsoonError> {
     if let Some(m) = &map
         && m.rows == 0
     {
-        return Err(MonsoonError::new(m.line, MAP_EMPTY));
+        return Err(MonsoonError::new(m.line, empty_map(m.area)));
     }
 
     let last = lines.len();

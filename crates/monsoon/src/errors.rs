@@ -95,6 +95,12 @@ pub const FILE_TOO_BIG: &str = "{file} is too big. Picture and sound files can b
 
 // Maps and legends, found while reading the program.
 pub const MAP_TWO: &str = "A program can have only one `world`.";
+pub const AREA_AND_WORLD: &str = "A program uses one `world` or several `area` maps, not both.";
+pub const AREA_NAME: &str = "`area` needs a name, like `area village`.";
+pub const AREA_TWICE: &str = "There is already an area called `{name}`, on line {line}.";
+pub const AREA_EMPTY: &str = "An `area` needs rows of map under it, indented, like `    TTTT`.";
+pub const DOOR_ALONE: &str = "Door `{d}` is only in area `{area}`. Put a `{d}` in one other area too, so the door leads somewhere.";
+pub const DOOR_MANY: &str = "Door `{d}` is in the maps too many times. Each door digit goes in exactly two areas, once in each.";
 pub const MAP_EMPTY: &str = "A `world` needs rows of map under it, indented, like `    TTTT`.";
 pub const MAP_HASH: &str = "`#` starts a note in Monsoon, so row {row} of the map can't use it. Use another character, like `W` for a wall.";
 pub const MAP_DIGIT: &str = "Row {row} of the map has `{c}`. Digits are for doors between areas, so use another character.";

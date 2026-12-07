@@ -37,12 +37,13 @@ pub fn parse(source: &str) -> Result<Program, MonsoonError> {
         .collect();
     let has_world = tokens
         .windows(2)
-        .any(|w| w[0].kind == TokenKind::Word && w[0].value == "world" && w[1].kind == TokenKind::Newline);
+        .any(|w| w[0].kind == TokenKind::Word && w[0].value == "world" && w[1].kind == TokenKind::Newline)
+        || tokens.iter().any(|t| t.kind == TokenKind::AreaStart);
     let mut parser = Parser {
         tokens,
         lines,
         has_world,
-        world: None,
+        maps: Vec::new(),
         legend: Vec::new(),
         pos: 0,
         brackets: 0,
@@ -57,7 +58,7 @@ struct Parser<'a> {
     lines: Vec<&'a str>,
     /// True if the program has a `world` line (so a loose `x is 5` is a broken legend line).
     has_world: bool,
-    world: Option<WorldMap>,
+    maps: Vec<WorldMap>,
     legend: Vec<Legend>,
     pos: usize,
     /// Brackets open right now.
@@ -217,7 +218,7 @@ impl Parser<'_> {
         }
         Ok(Program {
             body,
-            world: self.world.take(),
+            maps: std::mem::take(&mut self.maps),
             legend: std::mem::take(&mut self.legend),
         })
     }
@@ -236,7 +237,8 @@ impl Parser<'_> {
     /// A `world` line with its rows, or a legend line, at the left edge. True if one was read.
     fn top_level_map_line(&mut self) -> PResult<bool> {
         let t = self.peek().clone();
-        if t.kind == TokenKind::Word && t.value == "world" && self.peek_at(1).kind == TokenKind::Newline {
+        let is_world = t.kind == TokenKind::Word && t.value == "world" && self.peek_at(1).kind == TokenKind::Newline;
+        if is_world || t.kind == TokenKind::AreaStart {
             self.next();
             self.next();
             let mut rows = Vec::new();
@@ -244,7 +246,8 @@ impl Parser<'_> {
                 let row = self.next();
                 rows.push((row.line, row.value));
             }
-            self.world = Some(WorldMap { line: t.line, rows });
+            let name = (!is_world).then(|| t.value.clone());
+            self.maps.push(WorldMap { line: t.line, name, rows });
             return Ok(true);
         }
         let is_char = t.kind == TokenKind::LegendChar;

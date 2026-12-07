@@ -26,11 +26,11 @@ fn map_and_legend_compile() {
     let p = compile(&format!("{LEGEND}{MAP}")).unwrap();
     assert!(p.is_game);
     let w = p.world.expect("a world");
-    assert_eq!((w.width, w.height), (16, 4));
+    assert_eq!((w.areas[0].width, w.areas[0].height), (16, 4));
     assert_eq!(w.groups.len(), 4);
     let names: Vec<&str> = w.groups.iter().map(|g| g.name.as_str()).collect();
     assert_eq!(names, ["tree", "water", "coin", "hero"]);
-    let t = w.tiles.iter().find(|t| t.x == 4 && t.y == 3).unwrap();
+    let t = w.areas[0].tiles.iter().find(|t| t.x == 4 && t.y == 3).unwrap();
     let g = &w.groups[t.group as usize];
     assert_eq!(g.name, "hero");
     assert!(g.single);
@@ -40,7 +40,7 @@ fn map_and_legend_compile() {
     let tree = &w.groups[0];
     assert!(tree.solid && !tree.single);
     assert_eq!(tree.picture, "tree");
-    assert_eq!(w.tiles.len(), 40);
+    assert_eq!(w.areas[0].tiles.len(), 40);
 }
 
 #[test]
@@ -52,17 +52,17 @@ fn a_program_without_a_world_has_none() {
 fn rows_of_different_lengths_and_leading_spaces() {
     let src = "T is tree\nworld\n    TTTT\n      T\n";
     let w = compile(src).unwrap().world.unwrap();
-    assert_eq!((w.width, w.height), (4, 2));
-    assert!(w.tiles.iter().any(|t| t.x == 3 && t.y == 2));
-    assert_eq!(w.tiles.len(), 5);
+    assert_eq!((w.areas[0].width, w.areas[0].height), (4, 2));
+    assert!(w.areas[0].tiles.iter().any(|t| t.x == 3 && t.y == 2));
+    assert_eq!(w.areas[0].tiles.len(), 5);
 }
 
 #[test]
 fn dots_and_blank_lines_are_empty() {
     let src = "T is tree\nworld\n    T.T\n\n    ...\n";
     let w = compile(src).unwrap().world.unwrap();
-    assert_eq!((w.width, w.height), (3, 2));
-    assert_eq!(w.tiles.len(), 2);
+    assert_eq!((w.areas[0].width, w.areas[0].height), (3, 2));
+    assert_eq!(w.areas[0].tiles.len(), 2);
 }
 
 #[test]
@@ -308,14 +308,14 @@ fn legend_letters_keep_their_case() {
     let src = "T is tree\nt is bush\nworld\n    Tt\n";
     let w = compile(src).unwrap().world.unwrap();
     assert_eq!(w.groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["tree", "bush"]);
-    assert_eq!(w.tiles.iter().map(|t| t.group).collect::<Vec<_>>(), [0, 1]);
+    assert_eq!(w.areas[0].tiles.iter().map(|t| t.group).collect::<Vec<_>>(), [0, 1]);
 }
 
 #[test]
 fn trailing_spaces_do_not_widen_the_map() {
     let src = "T is tree\nworld\n    TTT\n    TT  \n";
     let w = compile(src).unwrap().world.unwrap();
-    assert_eq!((w.width, w.height), (3, 2));
+    assert_eq!((w.areas[0].width, w.areas[0].height), (3, 2));
 }
 
 const GROUP_SET_TEXT: &str = "`coin` is a group from the map's legend, so it can't be set to something else. Use another name.";

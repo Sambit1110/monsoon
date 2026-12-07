@@ -455,7 +455,9 @@ impl<'p> Game<'p> {
 /// Builds the map's world in the engine: one group for each distinct slot, one thing for each
 /// tile (with its own legend line's picture and solidity), and grass as the ground.
 fn build_world(world: &World, engine: &mut Engine, vm: &mut Vm) {
-    engine.set_world(world.width, world.height);
+    // Only the first area is built for now.
+    let Some(area) = world.areas.first() else { return };
+    engine.set_world(area.width, area.height);
     // The engine group of each legend line.
     let mut ids: Vec<GroupId> = Vec::new();
     let mut slots: Vec<(u32, GroupId)> = Vec::new();
@@ -464,7 +466,7 @@ fn build_world(world: &World, engine: &mut Engine, vm: &mut Vm) {
             ids.push(*id);
             continue;
         }
-        let tiles = world
+        let tiles = area
             .tiles
             .iter()
             .filter(|t| world.groups.get(t.group as usize).is_some_and(|g| g.slot == info.slot))
@@ -474,7 +476,7 @@ fn build_world(world: &World, engine: &mut Engine, vm: &mut Vm) {
         slots.push((info.slot, id));
         ids.push(id);
     }
-    for tile in &world.tiles {
+    for tile in &area.tiles {
         let (Some(info), Some(&group)) = (world.groups.get(tile.group as usize), ids.get(tile.group as usize)) else {
             continue;
         };

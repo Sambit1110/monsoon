@@ -1,0 +1,178 @@
+//! Area maps and door digits: reading and checking.
+
+use monsoon::{
+    bytecode::Door,
+    compile::compile,
+    game::{FrameInput, Game},
+};
+
+mod common;
+
+fn err(src: &str) -> (usize, String) {
+    let e = compile(src).err().expect("should not compile");
+    assert!(e.try_instead.is_none(), "unexpected Try line: {:?}", e.try_instead);
+    (e.line, e.message)
+}
+
+const LEGEND: &str = "R is rock, solid\no is old_man\nT is tree, solid\n@ is hero, picture knight\ns is slime\n";
+
+const TWO: &str = "area village
+    TTTTTTTTTTTT
+    T..@.o.....1
+    TTTTTTTTTTTT
+area cave
+    RRRRRR
+    R1..s@
+    RRRRRR
+";
+
+fn with_legend(maps: &str) -> String {
+    format!("{LEGEND}{maps}")
+}
+
+#[test]
+fn two_areas_compile() {
+    let p = compile(&with_legend(TWO)).unwrap();
+    assert!(p.is_game);
+    let w = p.world.expect("areas");
+    assert_eq!(w.areas.len(), 2);
+    let (village, cave) = (&w.areas[0], &w.areas[1]);
+    assert_eq!((village.name.as_str(), cave.name.as_str()), ("village", "cave"));
+    assert_eq!((village.width, village.height), (12, 3));
+    assert_eq!(village.doors, vec![Door { digit: 1, x: 12, y: 2 }]);
+    assert_eq!(cave.doors, vec![Door { digit: 1, x: 2, y: 2 }]);
+    assert_eq!(village.start, Some((4, 2)));
+    assert_eq!(cave.start, Some((6, 2)));
+}
+
+#[test]
+fn a_world_is_one_unnamed_area() {
+    let p = compile("T is tree\nworld\n    TT\n").unwrap();
+    let w = p.world.unwrap();
+    assert_eq!(w.areas.len(), 1);
+    assert_eq!(w.areas[0].name, "");
+    assert!(w.areas[0].doors.is_empty());
+    assert_eq!(w.areas[0].start, None);
+}
+
+#[test]
+fn at_sign_in_a_later_area_is_only_a_start() {
+    let w = compile(&with_legend(TWO)).unwrap().world.unwrap();
+    let hero = w.groups.iter().position(|g| g.name == "hero").unwrap() as u32;
+    let heroes = |a: usize| w.areas[a].tiles.iter().filter(|t| t.group == hero).count();
+    assert_eq!((heroes(0), heroes(1)), (1, 0));
+    assert!(w.areas[0].start.is_some() && w.areas[1].start.is_some());
+    assert!(w.groups[hero as usize].single);
+}
+
+#[test]
+fn the_first_area_with_an_at_sign_makes_things() {
+    let src = with_legend("area a\n    T1\narea b\n    @1@\n    .2\narea c\n    @2\n");
+    let w = compile(&src).unwrap().world.unwrap_or_else(|| panic!());
+    let hero = w.groups.iter().position(|g| g.name == "hero").unwrap() as u32;
+    let heroes = |a: usize| w.areas[a].tiles.iter().filter(|t| t.group == hero).count();
+    assert_eq!((heroes(0), heroes(1), heroes(2)), (0, 2, 0));
+    assert_eq!(w.areas[1].start, Some((1, 1)));
+    assert!(!w.groups[hero as usize].single);
+}
+
+#[test]
+fn single_counts_tiles_across_areas() {
+    let src = with_legend("area a\n    RT1\narea b\n    R1\n");
+    let w = compile(&src).unwrap().world.unwrap();
+    let rock = w.groups.iter().position(|g| g.name == "rock").unwrap();
+    let tree = w.groups.iter().position(|g| g.name == "tree").unwrap();
+    assert!(!w.groups[rock].single);
+    assert!(w.groups[tree].single);
+}
+
+#[test]
+fn area_and_world_together() {
+    let m = "A program uses one `world` or several `area` maps, not both.";
+    assert_eq!(err("T is tree\nworld\n    T\narea a\n    T1\n"), (4, m.into()));
+    assert_eq!(err("T is tree\narea a\n    T1\nworld\n    T\n"), (4, m.into()));
+}
+
+#[test]
+fn area_needs_a_name() {
+    let m = "`area` needs a name, like `area village`.";
+    assert_eq!(err("area\n    T\n"), (1, m.into()));
+    assert_eq!(err("x = 1\narea my cave\n    T\n"), (2, m.into()));
+    assert_eq!(err("area world\n    T\n"), (1, m.into()));
+    assert_eq!(err("area 5\n    T\n"), (1, m.into()));
+}
+
+#[test]
+fn area_names_must_be_new() {
+    let src = with_legend("area a\n    T1\narea b\n    T1\narea a\n    T\n");
+    assert_eq!(err(&src), (10, "There is already an area called `a`, on line 6.".into()));
+}
+
+#[test]
+fn an_area_needs_rows() {
+    let m = "An `area` needs rows of map under it, indented, like `    TTTT`.";
+    assert_eq!(err("T is tree\narea a\nx = 1\n"), (2, m.into()));
+    assert_eq!(err("T is tree\narea a\n"), (2, m.into()));
+}
+
+#[test]
+fn a_door_needs_a_partner() {
+    let m = "Door `3` is only in area `b`. Put a `3` in one other area too, so the door leads somewhere.";
+    let src = with_legend("area a\n    T1\narea b\n    T1\n    T3\n");
+    assert_eq!(err(&src), (10, m.into()));
+}
+
+#[test]
+fn a_door_in_too_many_places() {
+    let m = "Door `1` is in the maps too many times. Each door digit goes in exactly two areas, once in each.";
+    let three = with_legend("area a\n    T1\narea b\n    T1\narea c\n    T1\n");
+    assert_eq!(err(&three), (11, m.into()));
+    let twice = with_legend("area a\n    T1\narea b\n    T1\n    1T\n");
+    assert_eq!(err(&twice), (10, m.into()));
+    let twice_in_one = with_legend("area a\n    T1\n    1T\narea b\n    T1\n");
+    assert_eq!(err(&twice_in_one), (8, m.into()));
+}
+
+#[test]
+fn the_legend_is_shared_but_must_be_complete() {
+    let src = with_legend("area a\n    T1\narea b\n    T1\n    TQ\n");
+    assert_eq!(
+        err(&src),
+        (10, "Row 2 of the map uses `Q`, but no line says what it is. Add a line like `Q is tree, solid`.".into())
+    );
+}
+
+#[test]
+fn hash_in_an_area_row() {
+    let src = with_legend("area a\n    T1\narea b\n    T#\n");
+    assert_eq!(
+        err(&src),
+        (9, "`#` starts a note in Monsoon, so row 1 of the map can't use it. Use another character, like `W` for a wall.".into())
+    );
+}
+
+#[test]
+fn world_digits_still_error() {
+    assert_eq!(
+        err("T is tree\nworld\n    T1\n"),
+        (3, "Row 1 of the map has `1`. Digits are for doors between areas, so use another character.".into())
+    );
+}
+
+#[test]
+fn area_word_alone_is_not_a_clash() {
+    // `area²` and `areas` are other words, not the `area` line.
+    let (shown, _) = common::run_src("areas = 2\nprint areas\n", &[]);
+    assert_eq!(shown, ["2"]);
+}
+
+#[test]
+fn area_name_is_not_a_variable() {
+    let p = compile("T is tree\narea cave\n    T1\narea hall\n    T1\ncave = 5\nprint cave\n").unwrap();
+    let mut g = Game::new(&p, Box::new(|| 0.0));
+    let mut printed = Vec::new();
+    for _ in 0..3 {
+        printed.extend(g.frame(&FrameInput { dt: 0.01, keys_down: vec![], clicks: vec![] }).printed);
+    }
+    assert_eq!(printed, ["5"]);
+}
