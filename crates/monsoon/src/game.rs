@@ -169,6 +169,10 @@ pub struct Game<'p> {
     swallowed: Vec<Key>,
     /// Was space down (and not swallowed) last frame? `talks to` fires only on a new press.
     space_before: bool,
+    /// The task step an `enters` run last finished in. An `enters` run started later in that
+    /// step waits for the next frame, so two areas that send the hero to each other hop once a
+    /// frame instead of looping forever inside one.
+    enters_done: u64,
 }
 
 impl<'p> Game<'p> {
@@ -204,6 +208,7 @@ impl<'p> Game<'p> {
             choice: None,
             swallowed: Vec::new(),
             space_before: false,
+            enters_done: 0,
         }
     }
 
@@ -258,7 +263,7 @@ impl<'p> Game<'p> {
             if !matches!(ended, Some(GameState::Stopped | GameState::Failed(_))) {
                 self.engine.update(dt, &input.keys_down, &mut *self.random);
                 self.engine.check_doors();
-                self.start_enters();
+                self.start_enters(false);
             }
             if ended.is_none() && self.events_started {
                 self.check_touches();
@@ -432,8 +437,14 @@ impl<'p> Game<'p> {
                 random: &mut *self.random,
             };
             let step = self.vm.run_task(id, &mut host, BUDGET);
-            // A `go to` in this step starts its `enters` runs now, after the runs already here.
-            self.start_enters();
+            if matches!(step, Step::EventDone | Step::Finished)
+                && event.is_some_and(|e| matches!(self.program.events[e].trigger, Trigger::Enters { .. }))
+            {
+                self.enters_done = self.step;
+            }
+            // A `go to` in this step starts its `enters` runs now, after the runs already here,
+            // unless an `enters` run already finished in this step: then they wait a frame.
+            self.start_enters(self.enters_done == self.step);
             if let Step::Error(e) = step {
                 return Some(GameState::Failed(e));
             }
@@ -494,7 +505,8 @@ impl<'p> Game<'p> {
 
     /// Starts each `enters` event for the arrivals since the last call: when its subject stands
     /// for the hero carried into its area. Before events begin there is nothing to start.
-    fn start_enters(&mut self) {
+    /// With `wait`, the new runs first run in the next frame.
+    fn start_enters(&mut self, wait: bool) {
         let arrivals = self.engine.take_arrivals();
         if !self.events_started {
             return;
@@ -506,7 +518,11 @@ impl<'p> Game<'p> {
                     continue;
                 };
                 if *want == area.0 && self.sides(*thing).contains(&hero) {
+                    let before = self.runs.len();
                     self.start_pair(i, (hero, None));
+                    if wait && let Some(run) = self.runs.get_mut(before) {
+                        run.ran = self.step;
+                    }
                 }
             }
         }

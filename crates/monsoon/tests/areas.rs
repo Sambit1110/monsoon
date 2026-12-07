@@ -398,3 +398,30 @@ fn a_top_level_go_to_runs_no_enters() {
     printed.extend(frames(&mut g, 3, 0.1, &[]));
     assert_eq!(printed, ["entered"]);
 }
+
+#[test]
+fn enters_blocks_that_send_each_other_hop_once_a_frame() {
+    // Two `enters` blocks that `go to` each other: the game must not hang inside one frame.
+    // Each hop after the first waits for the next frame.
+    let src = format!(
+        "{LEGEND}hero moves with arrow keys\nwhen g key\n    go to cave\nwhen hero enters cave\n    go to village\nwhen hero enters village\n    go to cave\n{TWO}"
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let p = compile(&src).unwrap();
+        let mut g = Game::new(&p, Box::new(|| 0.0));
+        frames(&mut g, 3, 0.1, &[]);
+        frame(&mut g, 0.1, &[Key::Letter('g')]);
+        let mut areas = vec![g.engine().area()];
+        for _ in 0..6 {
+            frame(&mut g, 0.1, &[]);
+            areas.push(g.engine().area());
+        }
+        let _ = tx.send(areas);
+    });
+    let areas = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the game hung inside one frame");
+    // The `g` frame: `go to cave`, then the cave's `enters` block runs in the same step and goes
+    // back to the village. Then one hop each frame.
+    let village = AreaId(0);
+    assert_eq!(areas, [village, CAVE, village, CAVE, village, CAVE, village]);
+}
