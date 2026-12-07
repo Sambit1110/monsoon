@@ -397,12 +397,17 @@ system), bouncing ball, maze, and the text programs that exist today.
 ### 6.13 Words
 
 New Monsoon words (reserved, with the existing friendly "this is a Monsoon word" error):
-`world` `area` `solid` `picture` `ground` `sound` `music` `play` `camera` `moves` `arrow`
-`keys` `wasd` `follows` `chases` `wanders` `stops` `speed` `say` `choose` `talks` `go`
-`enters` `that` `on` `screen`. **(call)**
+`world` `area` `solid` `picture` `ground` `sound` `music` `play` `camera` `moves`
+`follows` `chases` `wanders` `stops` `speed` `say` `choose` `talks` `go` `enters` `that`
+`on` `screen`. **(call)**
 
 Not reserved: `a` and `an`. They only mean something right after `touches` or `talks to`,
 so `a = 5` keeps working in maths programs. **(call)**
+
+Not reserved either: `arrow`, `wasd` and `keys`. They only mean something right after
+`moves with`, because `arrow` is a built-in picture and `keys` is a likely name for a
+counter, so `arrow = 3` and `keys = 2` keep working. (Changed 2026-12-07 to match the
+step 3 plan.)
 
 Built-in picture, ground and sound names are **not** reserved; they are only looked up
 where a picture or sound is expected. **(call)**
