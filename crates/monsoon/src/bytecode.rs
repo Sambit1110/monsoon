@@ -113,6 +113,8 @@ pub enum Op {
     Ground(u32),
     /// `go to cave`: the area's index.
     GoTo(u32),
+    /// `say`: pops the value and shows it in the speech box, pausing the task until it closes.
+    Say,
     /// Pops y, x, size; the constant is the picture's name or file; pushes the picture.
     MakePicture(u32, bool),
     /// `play sound`: the constant is the sound's name or file.
@@ -151,6 +153,9 @@ pub enum Trigger {
     Clicked(u32),
     /// `when hero enters cave`: the subject's global slot and the area's index.
     Enters { thing: u32, area: u32 },
+    /// `when hero talks to old_man`: both global slots, and the name the speech box shows (the
+    /// second subject as written, with `_` shown as a space).
+    TalksTo { thing: u32, other: u32, speaker: String },
     Every(f64),
     Forever,
 }
@@ -295,6 +300,9 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
                 EventTrigger::Enters { thing, area } => slot(thing).zip(area_index(checked, area)).map(
                     |(t, a)| Trigger::Enters { thing: t as u32, area: a },
                 ),
+                EventTrigger::TalksTo { thing, other } => slot(thing).zip(slot(other)).map(|(t, o)| {
+                    Trigger::TalksTo { thing: t as u32, other: o as u32, speaker: other.replace('_', " ") }
+                }),
                 EventTrigger::Every(n) => Some(Trigger::Every(*n)),
                 EventTrigger::Forever => Some(Trigger::Forever),
             };
@@ -318,6 +326,7 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
                     v
                 }
                 EventTrigger::Clicked(thing) | EventTrigger::Enters { thing, .. } => vec![thing.clone()],
+                EventTrigger::TalksTo { thing, other } => vec![thing.clone(), other.clone()],
                 _ => Vec::new(),
             };
             c.statements(body);
@@ -444,6 +453,7 @@ fn event_header(trigger: &EventTrigger) -> String {
         },
         EventTrigger::Clicked(thing) => format!("when {thing} is clicked"),
         EventTrigger::Enters { thing, area } => format!("when {thing} enters {area}"),
+        EventTrigger::TalksTo { thing, other } => format!("when {thing} talks to {other}"),
         EventTrigger::Every(n) => {
             let shown = format_value(&Value::Number(*n));
             let unit = if *n == 1.0 { "second" } else { "seconds" };
@@ -589,6 +599,10 @@ impl<'a> Compiler<'a> {
                 self.expr(value);
                 let slot = self.slot(name);
                 self.emit(Op::Set(slot), line);
+            }
+            StmtKind::Say(e) => {
+                self.expr(e);
+                self.emit(Op::Say, line);
             }
             StmtKind::Print(e) => {
                 self.expr(e);
@@ -1098,6 +1112,7 @@ fn op_text(program: &Program, chunk: &Chunk, op: &Op) -> String {
         Op::Background => "background".into(),
         Op::Ground(c) => format!("ground {}", constant_text(chunk, *c)),
         Op::GoTo(a) => format!("go to area {a}"),
+        Op::Say => "say".into(),
         Op::MakePicture(c, on) => format!("make picture {}{}", constant_text(chunk, *c), if *on { " on screen" } else { "" }),
         Op::PlaySound(c) => format!("play sound {}", constant_text(chunk, *c)),
         Op::PlayMusic(c) => format!("play music {}", constant_text(chunk, *c)),

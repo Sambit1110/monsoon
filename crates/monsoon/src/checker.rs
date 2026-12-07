@@ -9,7 +9,7 @@ use crate::bytecode::{FileKind, FileUse};
 use crate::errors::{
     ADD_GROUP_ONLY, AREA_AND_WORLD, AREA_TWICE, AREA_UNKNOWN, AREA_UNKNOWN_HINT, AREAS_NONE, ASK_IN_GAME, DOOR_ALONE, DOOR_MANY, EVENT_NESTED, EVENT_SUBJECT, GAMES_ONLY, GROUP_SET, LEGEND_CHAR, LEGEND_MISSING,
     LEGEND_NEEDS_PICTURE, LEGEND_NO_MAP, LEGEND_TWICE, MUSIC_NONE, MonsoonError, THAT_NOT_GROUP, THAT_OUTSIDE, PICTURE_TYPE, PICTURE_QUOTED, PICTURE_NEEDS_QUOTES, SOUND_QUOTED,
-    PICTURE_UNKNOWN, PICTURE_UNKNOWN_HINT, SOUND_TYPE, SOUND_UNKNOWN, SOUND_UNKNOWN_HINT,
+    PICTURE_UNKNOWN, PICTURE_UNKNOWN_HINT, SAY_IN_TEXT, SOUND_TYPE, SOUND_UNKNOWN, SOUND_UNKNOWN_HINT,
 };
 use crate::suggest::{closest_word, edit_distance};
 
@@ -61,7 +61,7 @@ const VALUE_WORDS: &[&str] = &[
     "text",
 ];
 // Words other languages use to put text on the screen.
-const PRINT_FAMILY: &[&str] = &["show", "say", "echo", "puts", "display"];
+const PRINT_FAMILY: &[&str] = &["show", "echo", "puts", "display"];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Place {
@@ -192,6 +192,11 @@ pub fn check(program: Program, source: &str) -> Result<CheckedProgram, MonsoonEr
     {
         return Err(MonsoonError::new(line, GAMES_ONLY.replace("{word}", word)));
     }
+    if !found.game
+        && let Some(line) = found.say
+    {
+        return Err(MonsoonError::new(line, SAY_IN_TEXT));
+    }
     Ok(CheckedProgram {
         body,
         words: c.words,
@@ -212,6 +217,8 @@ struct Scan {
     play: Option<(usize, &'static str)>,
     /// The first `that` or `add … at`: its line, and the word to name in the message.
     group_word: Option<(usize, &'static str)>,
+    /// The line of the first `say`.
+    say: Option<usize>,
     files: Vec<FileUse>,
 }
 
@@ -255,6 +262,10 @@ fn scan_stmt(s: &Stmt, f: &mut Scan) {
         }
         StmtKind::AskStmt(v) => {
             f.ask.get_or_insert(s.line);
+            scan_expr(v, f);
+        }
+        StmtKind::Say(v) => {
+            f.say.get_or_insert(s.line);
             scan_expr(v, f);
         }
         StmtKind::If {
@@ -604,6 +615,10 @@ impl Checker {
                 self.area(area, "enters", line)?;
                 subjects.push(thing);
             }
+            EventTrigger::TalksTo { thing, other } => {
+                subjects.push(thing);
+                subjects.push(other);
+            }
             EventTrigger::Key(_) | EventTrigger::Every(_) | EventTrigger::Forever => {}
         }
         for name in subjects.iter() {
@@ -646,9 +661,11 @@ impl Checker {
                 }
                 push_unique(&mut scope.known, name);
             }
-            StmtKind::Print(v) | StmtKind::AskStmt(v) | StmtKind::Wait(v) | StmtKind::PictureLine(v) => {
-                self.expr(v, scope)?
-            }
+            StmtKind::Print(v)
+            | StmtKind::AskStmt(v)
+            | StmtKind::Wait(v)
+            | StmtKind::PictureLine(v)
+            | StmtKind::Say(v) => self.expr(v, scope)?,
             StmtKind::If {
                 branches,
                 else_body,

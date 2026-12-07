@@ -33,6 +33,8 @@ pub enum Step {
     SliceUsed,
     /// An event task reached the end of its block.
     EventDone,
+    /// The task says this in the speech box; it carries on at its next `run_task`.
+    Say(String),
 }
 
 /// How a whole run ended.
@@ -205,7 +207,7 @@ impl<'p> Vm<'p> {
             Step::Finished => task.done = Some(step.clone()),
             Step::Error(_) => self.failed = Some(step.clone()),
             Step::Ask(prompt) => task.asking = Some(prompt.clone()),
-            Step::Wait(_) | Step::SliceUsed => {}
+            Step::Wait(_) | Step::SliceUsed | Step::Say(_) => {}
         }
         step
     }
@@ -408,6 +410,10 @@ impl<'p> Vm<'p> {
             Op::Print => {
                 let v = self.pop()?;
                 host.show(&ops::show(&v, line)?);
+            }
+            Op::Say => {
+                let v = self.pop()?;
+                return Ok(Flow::Pause(Step::Say(ops::show(&v, line)?)));
             }
             Op::Random => {
                 let to = self.pop()?;
@@ -737,6 +743,11 @@ pub fn run_program(program: &Program, host: &mut dyn Host) -> RunResult {
                 None => return RunResult::Stopped,
             },
             Step::Wait(seconds) => host.sleep(seconds),
+            // `say` is a compile error in a text program, so this is never reached.
+            Step::Say(_) => {
+                let line = vm.tasks.get(&0).map_or(1, |t| t.line);
+                return RunResult::Error(MonsoonError::new(line, OUR_BUG));
+            }
         }
     }
 }

@@ -8,6 +8,7 @@ use crate::ast::Key;
 use crate::engine::{Colour, DrawItem, SoundCmd, COLUMNS, MAX_SOUNDS, ROWS, TILE};
 use crate::errors::{NO_WINDOW, WORKER_PANIC};
 use crate::game::{FixedStep, FrameInput, FrameOutput, GameState, STEPS_PER_SECOND};
+use crate::talk::SPEECH_BOX;
 use crate::terminal::write_stderr;
 use macroquad::prelude::*;
 use std::cell::Cell;
@@ -86,6 +87,39 @@ fn message_box(text: &str, lb: &Letterbox) {
     draw_rectangle(lb.left + 16.0 * s, box_y, (VIEW_W - 32.0) * s, box_h, Color::from_rgba(20, 20, 20, 235));
     for (i, line) in lines.iter().enumerate() {
         centred_text(line, lb.left + VIEW_W * s / 2.0, box_y + 16.0 * s + line_h * (i as f32 + 0.5), font_size as f32, WHITE);
+    }
+}
+
+/// The most lines of text a speech box shows.
+const SPEECH_LINES: usize = 4;
+
+/// The speech box: a dark box with a light border, the name (if any) in yellow at the top left,
+/// then the text wrapped, at most 4 lines, a cut line ending in `…`.
+fn speech_box(name: Option<&str>, text: &str, lb: &Letterbox) {
+    let s = lb.scale;
+    let (bx, by, bw, bh) = SPEECH_BOX;
+    let (x, y, w, h) = (lb.left + bx as f32 * s, lb.top + by as f32 * s, bw as f32 * s, bh as f32 * s);
+    draw_rectangle(x, y, w, h, Color::from_rgba(20, 20, 30, 240));
+    draw_rectangle_lines(x, y, w, h, 2.0 * s, Color::from_rgba(230, 230, 230, 255));
+    let font_size = (16.0 * s).round().max(1.0) as u16;
+    let (pad, line_h) = (12.0 * s, 22.0 * s);
+    let max_w = w - 2.0 * pad;
+    let mut baseline = y + pad + 14.0 * s;
+    if let Some(name) = name {
+        draw_text(name, x + pad, baseline, font_size as f32, YELLOW);
+        baseline += line_h;
+    }
+    let mut lines = wrap(text, font_size, max_w);
+    if lines.len() > SPEECH_LINES {
+        lines.truncate(SPEECH_LINES);
+        let last = &mut lines[SPEECH_LINES - 1];
+        while !last.is_empty() && measure_text(&format!("{last}…"), None, font_size, 1.0).width > max_w {
+            last.pop();
+        }
+        last.push('…');
+    }
+    for (i, line) in lines.iter().enumerate() {
+        draw_text(line, x + pad, baseline + line_h * i as f32, font_size as f32, WHITE);
     }
 }
 
@@ -289,6 +323,7 @@ pub fn render(items: &[DrawItem], lb: &Letterbox, textures: &[Texture2D]) {
                     draw_text(line, lb.left + 8.0 * s, y, font_size, WHITE);
                 }
             }
+            DrawItem::Speech { name, text } => speech_box(name.as_deref(), text, lb),
             DrawItem::ErrorBox(text) | DrawItem::Banner(text) => message_box(text, lb),
         }
     }

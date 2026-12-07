@@ -138,6 +138,8 @@ pub enum EventTrigger {
     Clicked(String),
     /// `when hero enters cave`: the subject and the area name.
     Enters { thing: String, area: String },
+    /// `when hero talks to old_man`: the subject and the one talked to.
+    TalksTo { thing: String, other: String },
     Every(f64),
     Forever,
 }
@@ -265,6 +267,8 @@ pub enum StmtKind {
     Ground(AssetSource),
     /// `go to cave`: the area name.
     GoTo(String),
+    /// `say "Hello"`: shows the value in the speech box and waits until it is closed.
+    Say(Expr),
     PlaySound(AssetSource),
     PlayMusic(AssetSource),
     StopMusic,

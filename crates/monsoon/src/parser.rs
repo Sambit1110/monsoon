@@ -5,7 +5,7 @@ use crate::ast::*;
 use crate::engine::ShapeKind;
 use crate::errors::{
     ADD_GROUP_ONLY, CAMERA_SHAPE, COLOUR_UNKNOWN, ENTERS_SHAPE, EVENT_NESTED, GO_SHAPE, EVERY_NUMBER, EVERY_POSITIVE, GROUND_WHAT, HIDE_NOT_YET, ON_SCREEN,
-    KEY_NAMES, LEGEND_KEYWORD, LEGEND_SHAPE, MOVES_WITH, MonsoonError, PICTURE_COLOUR, PICTURE_WHAT, PLAY_WHAT, TOO_BIG,
+    KEY_NAMES, LEGEND_KEYWORD, LEGEND_SHAPE, MOVES_WITH, MonsoonError, PICTURE_COLOUR, PICTURE_WHAT, PLAY_WHAT, SAY_WHAT, TALKS_SHAPE, TOO_BIG,
     THAT_NOT_GROUP, WHEN_SHAPE,
 };
 use crate::habits::{else_line, is_other_else_word};
@@ -389,6 +389,13 @@ impl Parser<'_> {
                 self.next();
                 StmtKind::Print(self.expr()?)
             }
+            "say" => {
+                self.next();
+                if self.at_line_end() {
+                    return Err(MonsoonError::new(line, SAY_WHAT));
+                }
+                StmtKind::Say(self.expr()?)
+            }
             "ask" => {
                 self.next();
                 StmtKind::AskStmt(self.additive()?)
@@ -599,11 +606,12 @@ impl Parser<'_> {
         let is_word = |t: &Token, w: &str| t.kind == TokenKind::Word && t.value == w;
         let article = |t: &Token| t.kind == TokenKind::Name && (t.value == "a" || t.value == "an");
         // `a slime touches ...` and `a coin is clicked`: an article before a name that is
-        // followed by `touches` or `is clicked`. `when a key` is still the letter A.
+        // followed by `touches`, `enters`, `talks` or `is clicked`. `when a key` is still the letter A.
         let skip_article = article(self.peek())
             && self.peek_at(1).kind == TokenKind::Name
             && (is_word(self.peek_at(2), "touches")
                 || is_word(self.peek_at(2), "enters")
+                || is_word(self.peek_at(2), "talks")
                 || (is_word(self.peek_at(2), "is") && is_word(self.peek_at(3), "clicked")));
         if skip_article {
             self.next();
@@ -661,6 +669,23 @@ impl Parser<'_> {
             EventTrigger::Enters {
                 thing: first.value,
                 area: third.value,
+            }
+        } else if first.kind == TokenKind::Name && is_word(&second, "talks") {
+            // `talks to old_man`, or `talks to a villager` with an article.
+            let mut ahead = 3;
+            if article(self.peek_at(3)) && self.peek_at(4).kind == TokenKind::Name {
+                ahead = 4;
+            }
+            let other = self.peek_at(ahead).clone();
+            if !is_word(self.peek_at(2), "to") || other.kind != TokenKind::Name {
+                return Err(MonsoonError::new(line, TALKS_SHAPE));
+            }
+            for _ in 0..=ahead {
+                self.next();
+            }
+            EventTrigger::TalksTo {
+                thing: first.value,
+                other: other.value,
             }
         } else if first.kind == TokenKind::Name
             && is_word(&second, "is")

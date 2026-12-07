@@ -190,6 +190,7 @@ pub struct Thing {
     pub label: Option<std::rc::Rc<str>>,
     /// The area this thing is in (a thing on the screen is in every area).
     pub area: AreaId,
+    /// The way it faces: set by walking with keys and by moves, kept by jumps.
     pub facing: Facing,
 }
 
@@ -219,6 +220,8 @@ pub enum DrawItem {
     /// `y` already includes the bob; `side` is the box the picture fits in.
     Picture { x: f64, y: f64, side: f64, picture: PictureId, flip: bool },
     Messages(Vec<String>),
+    /// The speech box: who is talking (if anyone is named) and what they say.
+    Speech { name: Option<String>, text: String },
     ErrorBox(String),
     Banner(String),
 }
@@ -731,9 +734,33 @@ impl Engine {
         Box2 { x: t.x, y: t.y, hw, hh }
     }
 
+    /// Is the thing in the game's current area (not removed, and not fixed to the screen)?
+    pub fn is_here(&self, id: ThingId) -> bool {
+        let t = self.thing(id);
+        !t.removed && !t.on_screen && t.area == self.current
+    }
+
+    /// Turns a thing to face the way it went from `(x0, y0)`: the way `x` changed, or the way
+    /// `y` changed if `x` didn't. A thing that didn't move keeps its facing.
+    fn face_moved(&mut self, id: ThingId, x0: f64, y0: f64) {
+        let t = self.thing_mut(id);
+        if t.x != x0 {
+            t.facing = if t.x < x0 { Facing::Left } else { Facing::Right };
+        } else if t.y != y0 {
+            t.facing = if t.y < y0 { Facing::Up } else { Facing::Down };
+        }
+    }
+
     /// Moves a thing by `dx` then `dy`, each stopping flush against the world's edges and the
-    /// first solid thing in the way. A thing fixed to the screen just moves.
+    /// first solid thing in the way, and turns it the way it went. A thing fixed to the screen
+    /// just moves.
     pub fn move_by(&mut self, id: ThingId, dx: f64, dy: f64) {
+        let (x0, y0) = (self.thing(id).x, self.thing(id).y);
+        self.shift(id, dx, dy);
+        self.face_moved(id, x0, y0);
+    }
+
+    fn shift(&mut self, id: ThingId, dx: f64, dy: f64) {
         if self.thing(id).on_screen {
             let t = self.thing(id);
             let (x, y) = (t.x + dx, t.y + dy);
@@ -797,7 +824,12 @@ impl Engine {
                 continue;
             }
             let Some(mut behaviour) = self.things[i].behaviour.take() else { continue };
+            let (x0, y0) = (self.things[i].x, self.things[i].y);
             self.run_behaviour(id, &mut behaviour, dt, keys_down, random);
+            // Walking with keys turns the thing in `run_behaviour`; other behaviours face the way they went.
+            if !matches!(behaviour, Behaviour::MovesWith(_)) {
+                self.face_moved(id, x0, y0);
+            }
             self.things[i].behaviour = Some(behaviour);
         }
     }
@@ -814,6 +846,13 @@ impl Engine {
                 let (dx, dy) = key_direction(held(l), held(r), held(u), held(d));
                 self.walk(id, Axis::X, dx * step, step);
                 self.walk(id, Axis::Y, dy * step, step);
+                // Face the way the held keys point, even when blocked; across beats up and down.
+                let t = self.thing_mut(id);
+                if dx != 0.0 {
+                    t.facing = if dx < 0.0 { Facing::Left } else { Facing::Right };
+                } else if dy != 0.0 {
+                    t.facing = if dy < 0.0 { Facing::Up } else { Facing::Down };
+                }
             }
             Behaviour::Chases(target) => self.chase(id, *target, CHASE_STOP, false, step, dt),
             Behaviour::Follows(target) => self.chase(id, *target, FOLLOW_STOP, true, step, dt),

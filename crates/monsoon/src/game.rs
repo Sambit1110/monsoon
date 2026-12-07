@@ -9,6 +9,7 @@ use crate::bytecode::{Other, Program, Trigger, World};
 use crate::engine::{AreaId, DrawItem, Engine, GroupId, SoundCmd, ThingId};
 use crate::errors::{MonsoonError, format_error};
 use crate::host::Host;
+use crate::talk::{Talk, can_talk};
 use crate::value::{Group, Value};
 use std::collections::HashSet;
 use crate::vm::{TaskId, Step, Vm};
@@ -96,6 +97,8 @@ struct Run {
     event: Option<usize>,
     /// The game time at which it may run again.
     wake: f64,
+    /// The task step it last ran in, so a step taken up again after a box closes skips it.
+    ran: u64,
 }
 
 /// What the driver remembers about one event block.
@@ -153,6 +156,15 @@ pub struct Game<'p> {
     log: Vec<(f64, String)>,
     /// Set once the game is over; every later frame gives this back.
     frozen: Option<(Vec<DrawItem>, GameState)>,
+    /// The speech box.
+    talk: Talk,
+    /// Counts the task steps that game time moved on for (a step finished after a box closes
+    /// keeps its number).
+    step: u64,
+    /// Keys held when a box closed: they fire no `when … key` or `talks to` until released.
+    swallowed: Vec<Key>,
+    /// Was space down (and not swallowed) last frame? `talks to` fires only on a new press.
+    space_before: bool,
 }
 
 impl<'p> Game<'p> {
@@ -173,7 +185,7 @@ impl<'p> Game<'p> {
             engine,
             random,
             clock: 0.0,
-            runs: vec![Run { id: 0, event: None, wake: 0.0 }],
+            runs: vec![Run { id: 0, event: None, wake: 0.0, ran: 0 }],
             events_started: false,
             events: program
                 .events
@@ -183,6 +195,10 @@ impl<'p> Game<'p> {
             held: Vec::new(),
             log: Vec::new(),
             frozen: None,
+            talk: Talk::new(),
+            step: 0,
+            swallowed: Vec::new(),
+            space_before: false,
         }
     }
 
@@ -201,22 +217,42 @@ impl<'p> Game<'p> {
         if let Some((draw, state)) = &self.frozen {
             return FrameOutput { draw: draw.clone(), printed: Vec::new(), sounds: Vec::new(), state: state.clone() };
         }
-        let dt = if input.dt.is_nan() { 0.0 } else { input.dt.clamp(0.0, MAX_DT) };
-        self.clock += dt;
-        self.engine.tick(dt);
         let mut printed = Vec::new();
+        self.swallowed.retain(|k| input.keys_down.contains(k));
+        let space_now = input.keys_down.contains(&Key::Space) && !self.swallowed.contains(&Key::Space);
+        let space_pressed = space_now && !self.space_before;
+        self.space_before = space_now;
 
-        if self.events_started {
-            self.fire_events(input);
+        // (1) The clock, only when no box is up. (2) A box that is up gets the keys and clicks:
+        // while it stays up the frame skips to drawing; once it closes the frame carries on from
+        // the task step with no time passing, and this frame's keys and clicks fire nothing.
+        let mut dt = 0.0;
+        let mut ended = None;
+        if self.talk.is_up() {
+            if self.talk.input(&input.keys_down, &input.clicks).is_some() {
+                self.swallowed = input.keys_down.clone();
+                ended = self.run_all(&mut printed, &input.keys_down);
+            }
+        } else {
+            dt = if input.dt.is_nan() { 0.0 } else { input.dt.clamp(0.0, MAX_DT) };
+            self.clock += dt;
+            self.engine.tick(dt);
+            self.step += 1;
+            if self.events_started {
+                self.fire_events(input, space_pressed);
+            }
+            ended = self.run_all(&mut printed, &input.keys_down);
         }
-        let ended = self.run_all(&mut printed);
-        if !matches!(ended, Some(GameState::Stopped | GameState::Failed(_))) {
-            self.engine.update(dt, &input.keys_down, &mut *self.random);
-            self.engine.check_doors();
-            self.start_enters();
-        }
-        if ended.is_none() && self.events_started {
-            self.check_touches();
+        // (5) to (7) wait while a box is up, including one put up again after a box closed.
+        if !self.talk.is_up() {
+            if !matches!(ended, Some(GameState::Stopped | GameState::Failed(_))) {
+                self.engine.update(dt, &input.keys_down, &mut *self.random);
+                self.engine.check_doors();
+                self.start_enters();
+            }
+            if ended.is_none() && self.events_started {
+                self.check_touches();
+            }
         }
 
         let state = ended.unwrap_or(if self.runs.is_empty() && !self.events_started {
@@ -245,9 +281,11 @@ impl<'p> Game<'p> {
         FrameOutput { draw, printed, sounds, state }
     }
 
-    /// Step 3: start the event blocks whose trigger has happened.
-    fn fire_events(&mut self, input: &FrameInput) {
-        let fired_keys = self.keys_fired(&input.keys_down);
+    /// Step 3: start the event blocks whose trigger has happened. Keys swallowed after a box
+    /// closed don't count; `space_pressed` is a new press of space that wasn't swallowed.
+    fn fire_events(&mut self, input: &FrameInput, space_pressed: bool) {
+        let down: Vec<Key> = input.keys_down.iter().copied().filter(|k| !self.swallowed.contains(k)).collect();
+        let fired_keys = self.keys_fired(&down);
         let clicked: Vec<_> = input.clicks.iter().filter_map(|&(x, y)| self.engine.hit(x, y)).collect();
         let program = self.program;
         for i in 0..program.events.len() {
@@ -274,12 +312,44 @@ impl<'p> Game<'p> {
                     due
                 }
                 Trigger::Forever => true,
+                Trigger::TalksTo { thing, other, .. } => {
+                    if space_pressed && let Some(pair) = self.talker(*thing, *other) {
+                        self.start_pair(i, pair);
+                    }
+                    false
+                }
                 Trigger::Touches { .. } | Trigger::Enters { .. } => false,
             };
             if fire {
                 self.start(i);
             }
         }
+    }
+
+    /// The pair a `talks to` starts for: an `a` and the nearest `b` it can talk to (by centre
+    /// distance, the first made on a tie), both in the current area.
+    fn talker(&self, thing: u32, other: u32) -> Option<Pair> {
+        let firsts: Vec<ThingId> = self.sides(thing).into_iter().filter(|&a| self.engine.is_here(a)).collect();
+        let seconds: Vec<ThingId> = self.sides(other).into_iter().filter(|&b| self.engine.is_here(b)).collect();
+        let mut best: Option<(f64, ThingId, ThingId)> = None;
+        for &a in &firsts {
+            let ta = self.engine.thing(a);
+            for &b in &seconds {
+                let tb = self.engine.thing(b);
+                if a == b || !can_talk(ta, tb) {
+                    continue;
+                }
+                let d = (tb.x - ta.x).hypot(tb.y - ta.y);
+                let better = match best {
+                    None => true,
+                    Some((bd, bb, ba)) => d < bd || (d == bd && (b.0, a.0) < (bb.0, ba.0)),
+                };
+                if better {
+                    best = Some((d, b, a));
+                }
+            }
+        }
+        best.map(|(_, b, a)| (a, Some(b)))
     }
 
     /// The keys that fire this frame: newly pressed, or held until a repeat is due.
@@ -312,7 +382,7 @@ impl<'p> Game<'p> {
         }
         let id = self.vm.start_event(i, [None, None]);
         self.events[i].running = Some(id);
-        self.runs.push(Run { id, event: Some(i), wake: self.clock });
+        self.runs.push(Run { id, event: Some(i), wake: self.clock, ran: 0 });
     }
 
     /// Starts a run of event `i` about this pair, unless that pair's last run is still going.
@@ -322,7 +392,7 @@ impl<'p> Game<'p> {
         }
         let id = self.vm.start_event(i, [Some(pair.0), pair.1]);
         self.events[i].pair_runs.push((pair, id));
-        self.runs.push(Run { id, event: Some(i), wake: self.clock });
+        self.runs.push(Run { id, event: Some(i), wake: self.clock, ran: 0 });
     }
 
     /// The things a global stands for: the shape it holds, or every member of the group it holds.
@@ -334,12 +404,14 @@ impl<'p> Game<'p> {
         }
     }
 
-    /// Step 4: run every runnable task, in the order they started.
+    /// Step 4: run every runnable task, in the order they started, skipping those that already
+    /// ran in this step (before a box went up). A run that says something puts up the box with
+    /// `keys_down` already held, and nothing else runs until it closes.
     /// Gives back the state if the game ended.
-    fn run_all(&mut self, printed: &mut Vec<String>) -> Option<GameState> {
+    fn run_all(&mut self, printed: &mut Vec<String>, keys_down: &[Key]) -> Option<GameState> {
         let mut i = 0;
         while i < self.runs.len() {
-            if self.runs[i].wake > self.clock {
+            if self.runs[i].wake > self.clock || self.runs[i].ran == self.step {
                 i += 1;
                 continue;
             }
@@ -359,6 +431,14 @@ impl<'p> Game<'p> {
                 return Some(GameState::Stopped);
             }
             match step {
+                Step::Say(text) => {
+                    let name = event.and_then(|e| match &self.program.events[e].trigger {
+                        Trigger::TalksTo { speaker, .. } => Some(speaker.clone()),
+                        _ => None,
+                    });
+                    self.talk.say(name, text, keys_down);
+                    return None;
+                }
                 Step::Wait(seconds) => self.runs[i].wake = self.clock + seconds,
                 Step::EventDone | Step::Finished => {
                     self.runs.remove(i);
@@ -383,6 +463,7 @@ impl<'p> Game<'p> {
                 }
                 _ => {}
             }
+            self.runs[i].ran = self.step;
             i += 1;
         }
         None
@@ -408,7 +489,7 @@ impl<'p> Game<'p> {
         }
     }
 
-    /// Step 5: start each `touches` event for every pair that has just begun to touch.
+    /// Step 7: start each `touches` event for every pair that has just begun to touch.
     fn check_touches(&mut self) {
         let program = self.program;
         for i in 0..program.events.len() {
@@ -454,7 +535,7 @@ impl<'p> Game<'p> {
         }
     }
 
-    /// Step 6: the shapes, then the printed lines, then the banner or error box.
+    /// Step 8: the shapes, then the printed lines, then the speech box, then the banner or error box.
     fn build_draw(&self, state: &GameState) -> Vec<DrawItem> {
         let mut draw = self.engine.draw_list();
         let recent: Vec<String> = self
@@ -467,6 +548,7 @@ impl<'p> Game<'p> {
             let from = recent.len().saturating_sub(MESSAGE_LINES);
             draw.push(DrawItem::Messages(recent[from..].to_vec()));
         }
+        draw.extend(self.talk.draw());
         match state {
             GameState::Stopped => draw.push(DrawItem::Banner(BANNER.to_string())),
             GameState::Failed(e) => draw.push(DrawItem::ErrorBox(format_error(e))),
