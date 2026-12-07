@@ -1,7 +1,7 @@
 //! The stack machine that runs bytecode, a slice of instructions at a time.
 
 use crate::bytecode::{Chunk, Op, Program, Slot};
-use crate::engine::SoundCmd;
+use crate::engine::{SoundCmd, ThingId};
 use crate::errors::{MonsoonError, OUR_BUG, RUNAWAY};
 use crate::host::Host;
 use crate::ops;
@@ -77,10 +77,12 @@ struct Task<'p> {
     done: Option<Step>,
     /// True for an event run, which ends at `EndEvent`.
     event: bool,
+    /// The things an event run is about: what `that` means (first side, second side).
+    that: [Option<ThingId>; 2],
 }
 
 impl<'p> Task<'p> {
-    fn new(chunk: &'p Chunk, event: bool) -> Task<'p> {
+    fn new(chunk: &'p Chunk, event: bool, that: [Option<ThingId>; 2]) -> Task<'p> {
         Task {
             frames: vec![Frame {
                 chunk,
@@ -94,6 +96,7 @@ impl<'p> Task<'p> {
             asking: None,
             done: None,
             event,
+            that,
         }
     }
 }
@@ -126,9 +129,9 @@ impl<'p> Vm<'p> {
     pub fn new(program: &'p Program) -> Vm<'p> {
         Vm {
             program,
-            tasks: HashMap::from([(0, Task::new(&program.main, false))]),
+            tasks: HashMap::from([(0, Task::new(&program.main, false, [None, None]))]),
             next_id: 1,
-            task: Task::new(&program.main, false),
+            task: Task::new(&program.main, false, [None, None]),
             globals: vec![None; program.global_names.len()],
             stopped: false,
             failed: None,
@@ -136,11 +139,11 @@ impl<'p> Vm<'p> {
     }
 
     /// Start a new run of event block `event`; its id is never reused.
-    pub fn start_event(&mut self, event: usize) -> TaskId {
+    pub fn start_event(&mut self, event: usize, that: [Option<ThingId>; 2]) -> TaskId {
         let chunk = &self.program.events[event].chunk;
         let id = self.next_id;
         self.next_id += 1;
-        self.tasks.insert(id, Task::new(chunk, true));
+        self.tasks.insert(id, Task::new(chunk, true, that));
         id
     }
 
@@ -152,6 +155,13 @@ impl<'p> Vm<'p> {
     /// What a global holds, if it has a value.
     pub fn global(&self, slot: u32) -> Option<&Value> {
         self.globals.get(slot as usize).and_then(|v| v.as_ref())
+    }
+
+    /// Puts a value in a global (the engine's groups go in this way).
+    pub fn set_global(&mut self, slot: u32, v: Value) {
+        if let Some(g) = self.globals.get_mut(slot as usize) {
+            *g = Some(v);
+        }
     }
 
     /// True once a `stop` has run in any task.
@@ -500,14 +510,14 @@ impl<'p> Vm<'p> {
             }
             Op::End => return Ok(Flow::Pause(Step::Finished)),
             Op::EndEvent => return Ok(Flow::Pause(Step::EventDone)),
-            Op::MakeShape(kind) => {
+            Op::MakeShape(kind, on_screen) => {
                 let text = self.pop()?;
                 let y = self.pop()?;
                 let x = self.pop()?;
                 let size = self.pop()?;
                 let colour = self.pop()?;
                 let stage = host.stage().ok_or_else(|| self.bug())?;
-                let v = ops::make_shape(stage, *kind, &colour, &size, &x, &y, &text, line)?;
+                let v = ops::make_shape(stage, *kind, &colour, &size, &x, &y, &text, *on_screen, line)?;
                 self.push(v);
             }
             Op::Move(dir) => {
@@ -540,12 +550,44 @@ impl<'p> Vm<'p> {
                 let stage = host.stage().ok_or_else(|| self.bug())?;
                 ops::remove_shape(stage, &thing, line)?;
             }
+            Op::Behave(code) => {
+                let target = if matches!(*code, 2 | 3) { Some(self.pop()?) } else { None };
+                let thing = self.pop()?;
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                ops::behave(stage, *code, &thing, target.as_ref(), line)?;
+            }
+            Op::That(side) => {
+                let id = self.task.that.get(*side as usize).copied().flatten().ok_or_else(|| self.bug())?;
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                let v = ops::thing_value(stage, id);
+                self.push(v);
+            }
+            Op::AddToGroup => {
+                let y = self.pop()?;
+                let x = self.pop()?;
+                let group = self.pop()?;
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                ops::add_to_group(stage, &group, &x, &y, line)?;
+            }
+            Op::CameraFollows => {
+                let target = self.pop()?;
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                ops::camera_follows(stage, &target, line)?;
+            }
             Op::Background => {
                 let v = self.pop()?;
                 let colour = ops::colour_for(&v, line)?;
                 host.stage().ok_or_else(|| self.bug())?.set_background(colour);
             }
-            Op::MakePicture(c) => {
+            Op::Ground(c) => {
+                let name = match chunk.constants.get(*c as usize) {
+                    Some(Value::Text(t)) => t.to_string(),
+                    _ => return Err(self.bug()),
+                };
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                ops::set_ground(stage, &name, line)?;
+            }
+            Op::MakePicture(c, on_screen) => {
                 let y = self.pop()?;
                 let x = self.pop()?;
                 let size = self.pop()?;
@@ -554,7 +596,7 @@ impl<'p> Vm<'p> {
                     _ => return Err(self.bug()),
                 };
                 let stage = host.stage().ok_or_else(|| self.bug())?;
-                let v = ops::make_picture(stage, &name, &size, &x, &y, line)?;
+                let v = ops::make_picture(stage, &name, &size, &x, &y, *on_screen, line)?;
                 self.push(v);
             }
             Op::PlaySound(c) | Op::PlayMusic(c) => {
@@ -720,6 +762,7 @@ mod tests {
             events: vec![],
             is_game: false,
             files: vec![],
+            world: None,
         };
         let mut vm = Vm::new(&program);
         let mut host = ScriptedHost::new(&[]);

@@ -43,7 +43,7 @@ fn not_failed(out: &FrameOutput, name: &str) {
 #[test]
 fn every_game_example_compiles_as_a_game() {
     let names = example_names();
-    assert!(names.len() >= 3, "{names:?}");
+    assert!(names.len() >= 7, "{names:?}");
     for name in names {
         let program = load(&name);
         assert!(program.is_game, "{name}");
@@ -125,7 +125,7 @@ fn bouncing_ball_stays_on_the_screen_and_turns_around() {
     let program = load("bouncing-ball");
     let mut game = new_game(&program);
     let (mut min_x, mut max_x, mut min_y, mut max_y) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
-    for _ in 0..3000 {
+    for _ in 0..1200 {
         let out = tick(&mut game, 1.0 / 60.0, &[]);
         for d in &out.draw {
             if let DrawItem::Circle { x, y, .. } = d {
@@ -134,7 +134,7 @@ fn bouncing_ball_stays_on_the_screen_and_turns_around() {
             }
         }
     }
-    // The ball turns around at 1 tile from each edge, going a little past it (under 0.13 tile).
+    // The ball stops against each edge of the world (1 tile in, as it is 1 tile across) and turns around there.
     assert!(min_x >= 12.0 && max_x <= 628.0 && min_y >= 12.0 && max_y <= 468.0);
     assert!(min_x < 40.0 && max_x > 600.0, "{min_x} {max_x}");
     assert!(min_y < 40.0 && max_y > 440.0, "{min_y} {max_y}");
@@ -190,4 +190,141 @@ fn coin_collector_scores_and_plays_a_sound() {
         }
     }
     assert!(scored_at.is_some(), "the label never showed \"Coins: 1\"");
+}
+
+#[test]
+fn coin_collector_hero_stops_at_the_left_edge() {
+    let program = load("coin-collector");
+    let mut game = new_game(&program);
+    tick(&mut game, 0.0, &[]);
+    let mut hero_x = f64::MAX;
+    for _ in 0..100 {
+        let out = tick(&mut game, 0.1, &[Key::Left]);
+        not_failed(&out, "coin-collector");
+        if let Some(DrawItem::Picture { x, .. }) = out.draw.iter().find(|d| matches!(d, DrawItem::Picture { .. })) {
+            hero_x = *x;
+        }
+    }
+    // The knight's centre stops at column 1.0, which is 16 pixels in.
+    assert_eq!(hero_x, 16.0);
+}
+
+fn printed_until_stopped(game: &mut Game, name: &str, keys: &[Key], max_frames: usize, lines: &mut Vec<String>) -> FrameOutput {
+    let mut last = tick(game, 1.0 / 60.0, &[]);
+    for _ in 0..max_frames {
+        last = tick(game, 1.0 / 60.0, keys);
+        not_failed(&last, name);
+        lines.extend(last.printed.clone());
+        if last.state == GameState::Stopped {
+            break;
+        }
+    }
+    last
+}
+
+#[test]
+fn walk_around_walks_and_stops_at_the_edges_of_the_screen() {
+    let program = load("walk-around");
+    let mut game = new_game(&program);
+    let knight = |out: &FrameOutput| {
+        out.draw.iter().find_map(|d| match d {
+            DrawItem::Picture { x, y, .. } => Some((*x, *y)),
+            _ => None,
+        })
+    };
+    let mut at = None;
+    for _ in 0..30 {
+        let out = tick(&mut game, 1.0 / 60.0, &[Key::Right]);
+        not_failed(&out, "walk-around");
+        at = knight(&out).or(at);
+    }
+    let start = knight(&tick(&mut game, 1.0 / 60.0, &[])).unwrap();
+    assert!(start.0 > 32.0 * 1.0, "{start:?}");
+    // Hold Left and Up for a long time: the screen's edges stop the knight with its centre 16 pixels
+    // (half a tile) in from each side.
+    let mut out = tick(&mut game, 1.0 / 60.0, &[]);
+    for _ in 0..600 {
+        out = tick(&mut game, 1.0 / 60.0, &[Key::Left, Key::Up]);
+    }
+    assert_eq!(knight(&out), Some((16.0, 16.0)));
+    for _ in 0..1200 {
+        out = tick(&mut game, 1.0 / 60.0, &[Key::Right, Key::Down]);
+    }
+    assert_eq!(knight(&out), Some((640.0 - 16.0, 480.0 - 16.0)));
+    assert!(at.is_some());
+}
+
+#[test]
+fn maze_has_one_path_to_the_treasure() {
+    let program = load("maze");
+    let mut game = new_game(&program);
+    tick(&mut game, 0.0, &[]);
+    let (right, left, down) = ([Key::Right], [Key::Left], [Key::Down]);
+    // Seventeen tiles along each corridor, two tiles down each gap. A few extra frames are
+    // safe, because a wall stops the knight.
+    let path: Vec<(&[Key], usize)> = vec![
+        (&right, 17), (&down, 2), (&left, 17), (&down, 2), (&right, 17), (&down, 2),
+        (&left, 17), (&down, 2), (&right, 17), (&down, 2), (&left, 17), (&down, 2), (&right, 17),
+    ];
+    let mut lines = Vec::new();
+    let mut last = tick(&mut game, 1.0 / 60.0, &[]);
+    for (i, (keys, tiles)) in path.iter().enumerate() {
+        assert_ne!(last.state, GameState::Stopped, "stopped early at leg {i}");
+        for _ in 0..(tiles * 20 + 3) {
+            last = tick(&mut game, 1.0 / 60.0, keys);
+            not_failed(&last, "maze");
+            lines.extend(last.printed.clone());
+            if last.state == GameState::Stopped {
+                break;
+            }
+        }
+    }
+    assert_eq!(lines, vec!["You found the treasure!".to_string()]);
+    assert_eq!(last.state, GameState::Stopped);
+}
+
+#[test]
+fn maze_walls_stop_the_knight() {
+    let program = load("maze");
+    let mut game = new_game(&program);
+    tick(&mut game, 0.0, &[]);
+    // Going straight down from the start runs into the wall below the first corridor.
+    let mut lines = Vec::new();
+    let last = printed_until_stopped(&mut game, "maze", &[Key::Down], 600, &mut lines);
+    assert_eq!(last.state, GameState::Running);
+    assert!(lines.is_empty());
+}
+
+#[test]
+fn slime_forest_collects_a_coin_and_then_a_slime_catches_the_hero() {
+    let program = load("slime-forest");
+    let mut game = new_game(&program);
+    tick(&mut game, 0.0, &[]);
+    let mut lines = Vec::new();
+    let mut labels = Vec::new();
+    let mut last = tick(&mut game, 1.0 / 60.0, &[]);
+    // The hero starts at 3, 3 and the nearest coin is at 6, 2: go up one tile, then right.
+    for i in 0..3000 {
+        let keys: Vec<Key> = if i < 21 {
+            vec![Key::Up]
+        } else if i < 21 + 70 {
+            vec![Key::Right]
+        } else {
+            vec![]
+        };
+        last = tick(&mut game, 1.0 / 60.0, &keys);
+        not_failed(&last, "slime-forest");
+        lines.extend(last.printed.clone());
+        for d in &last.draw {
+            if let DrawItem::Text { text, .. } = d {
+                labels.push(text.clone());
+            }
+        }
+        if last.state == GameState::Stopped {
+            break;
+        }
+    }
+    assert!(labels.iter().any(|l| l == "Coins: 1"), "the label never showed Coins: 1");
+    assert_eq!(lines, vec!["The slime got you! You collected 1 coins".to_string()]);
+    assert_eq!(last.state, GameState::Stopped);
 }

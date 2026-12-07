@@ -1,10 +1,12 @@
 //! Turn Monsoon source into a syntax tree. Hand-written recursive descent.
 
+use crate::assets::BUILTIN_PICTURES;
 use crate::ast::*;
 use crate::engine::ShapeKind;
 use crate::errors::{
-    COLOUR_UNKNOWN, EVENT_NESTED, EVERY_NUMBER, EVERY_POSITIVE, HIDE_NOT_YET, KEY_NAMES,
-    MonsoonError, PICTURE_COLOUR, PICTURE_WHAT, PLAY_WHAT, TOO_BIG, WHEN_SHAPE,
+    ADD_GROUP_ONLY, CAMERA_SHAPE, COLOUR_UNKNOWN, EVENT_NESTED, EVERY_NUMBER, EVERY_POSITIVE, GROUND_WHAT, HIDE_NOT_YET, ON_SCREEN,
+    KEY_NAMES, LEGEND_KEYWORD, LEGEND_SHAPE, MOVES_WITH, MonsoonError, PICTURE_COLOUR, PICTURE_WHAT, PLAY_WHAT, TOO_BIG,
+    THAT_NOT_GROUP, WHEN_SHAPE,
 };
 use crate::habits::{else_line, is_other_else_word};
 use crate::tokenizer::tokenize;
@@ -33,9 +35,15 @@ pub fn parse(source: &str) -> Result<Program, MonsoonError> {
         .split('\n')
         .map(|l| l.strip_suffix('\r').unwrap_or(l))
         .collect();
+    let has_world = tokens
+        .windows(2)
+        .any(|w| w[0].kind == TokenKind::Word && w[0].value == "world" && w[1].kind == TokenKind::Newline);
     let mut parser = Parser {
         tokens,
         lines,
+        has_world,
+        world: None,
+        legend: Vec::new(),
         pos: 0,
         brackets: 0,
         expr_depth: 0,
@@ -47,6 +55,10 @@ pub fn parse(source: &str) -> Result<Program, MonsoonError> {
 struct Parser<'a> {
     tokens: Vec<Token>,
     lines: Vec<&'a str>,
+    /// True if the program has a `world` line (so a loose `x is 5` is a broken legend line).
+    has_world: bool,
+    world: Option<WorldMap>,
+    legend: Vec<Legend>,
     pos: usize,
     /// Brackets open right now.
     brackets: usize,
@@ -203,15 +215,115 @@ impl Parser<'_> {
         if self.peek().kind != TokenKind::Eof {
             return Err(self.not_understood());
         }
-        Ok(Program { body })
+        Ok(Program {
+            body,
+            world: self.world.take(),
+            legend: std::mem::take(&mut self.legend),
+        })
     }
 
     fn statements(&mut self, depth: usize) -> PResult<Vec<Stmt>> {
         let mut body = Vec::new();
         while !matches!(self.peek().kind, TokenKind::Eof | TokenKind::Dedent) {
+            if depth == 0 && self.top_level_map_line()? {
+                continue;
+            }
             body.push(self.statement(depth)?);
         }
         Ok(body)
+    }
+
+    /// A `world` line with its rows, or a legend line, at the left edge. True if one was read.
+    fn top_level_map_line(&mut self) -> PResult<bool> {
+        let t = self.peek().clone();
+        if t.kind == TokenKind::Word && t.value == "world" && self.peek_at(1).kind == TokenKind::Newline {
+            self.next();
+            self.next();
+            let mut rows = Vec::new();
+            while self.peek().kind == TokenKind::MapRow {
+                let row = self.next();
+                rows.push((row.line, row.value));
+            }
+            self.world = Some(WorldMap { line: t.line, rows });
+            return Ok(true);
+        }
+        let is_char = t.kind == TokenKind::LegendChar;
+        let one_letter = t.kind == TokenKind::Name
+            && t.value.chars().count() == 1
+            && self.peek_at(1).kind == TokenKind::Word
+            && self.peek_at(1).value == "is";
+        if !is_char && !one_letter {
+            return Ok(false);
+        }
+        let start = self.pos;
+        match self.legend_line(&t, is_char) {
+            Ok(legend) => {
+                self.legend.push(legend);
+                Ok(true)
+            }
+            Err(e) if is_char || self.has_world => Err(e),
+            Err(_) => {
+                // `x is 5` in a program with no map: whatever it was before.
+                self.pos = start;
+                Ok(false)
+            }
+        }
+    }
+
+    /// `T is tree, solid, picture knight`, with the first token still to come.
+    fn legend_line(&mut self, first: &Token, is_char: bool) -> PResult<Legend> {
+        let line = first.line;
+        let shape = || MonsoonError::new(line, LEGEND_SHAPE);
+        let ch = if is_char {
+            first.value.chars().next()
+        } else {
+            // Names are lower-case; the map is not, so read the character from the line itself.
+            self.lines.get(line - 1).and_then(|l| l.chars().next())
+        }
+        .ok_or_else(shape)?;
+        self.next();
+        if !self.eat_word("is") {
+            return Err(shape());
+        }
+        let name_token = self.peek().clone();
+        if name_token.kind == TokenKind::Word {
+            if BUILTIN_PICTURES.contains(&name_token.value.as_str()) {
+                return Err(MonsoonError::new(
+                    line,
+                    LEGEND_KEYWORD
+                        .replace("{name}", &name_token.value)
+                        .replace("{c}", &ch.to_string()),
+                ));
+            }
+            return Err(self.keyword_as_name(&name_token));
+        }
+        if name_token.kind != TokenKind::Name {
+            return Err(shape());
+        }
+        self.next();
+        let mut solid = false;
+        let mut picture = None;
+        while self.is_symbol(",") {
+            self.next();
+            if !solid && self.eat_word("solid") {
+                solid = true;
+            } else if picture.is_none() && self.eat_word("picture") {
+                picture = Some(self.asset_source(line, LEGEND_SHAPE)?);
+            } else {
+                return Err(shape());
+            }
+        }
+        if !self.at_line_end() {
+            return Err(shape());
+        }
+        self.end_of_line()?;
+        Ok(Legend {
+            line,
+            ch,
+            name: name_token.value,
+            solid,
+            picture,
+        })
     }
 
     /// The indented lines under a block line such as `if`.
@@ -254,6 +366,17 @@ impl Parser<'_> {
         if t.kind == TokenKind::Name {
             return self.name_statement();
         }
+        if t.kind == TokenKind::Word
+            && t.value == "that"
+            && self.peek_at(1).kind == TokenKind::Name
+            && self.behaviour_word_at(2)
+        {
+            // `that slime stops`: `that` is the thing, the same as anywhere else.
+            let (thing, _) = self.primary()?;
+            let behaviour = self.behaviour(line)?;
+            self.end_of_line()?;
+            return Ok(Stmt { line, kind: StmtKind::Behave { thing, behaviour } });
+        }
         if t.kind != TokenKind::Word {
             return Err(self.not_understood_at(self.index(0)));
         }
@@ -279,6 +402,20 @@ impl Parser<'_> {
             "add" => {
                 self.next();
                 let value = self.expr()?;
+                if self.is_word("at") {
+                    let ExprKind::Name(group) = value.kind else {
+                        return Err(MonsoonError::new(line, ADD_GROUP_ONLY));
+                    };
+                    self.next();
+                    let x = self.additive()?;
+                    if !self.is_symbol(",") {
+                        return Err(self.not_understood());
+                    }
+                    self.next();
+                    let y = self.additive()?;
+                    self.end_of_line()?;
+                    return Ok(Stmt { line, kind: StmtKind::AddToGroup { group, x, y } });
+                }
                 if !self.eat_word("to") {
                     return Err(self.not_understood());
                 }
@@ -303,6 +440,17 @@ impl Parser<'_> {
             "background" => {
                 self.next();
                 StmtKind::Background(self.expr()?)
+            }
+            "camera" => {
+                self.next();
+                if !self.eat_word("follows") || self.at_line_end() {
+                    return Err(MonsoonError::new(line, CAMERA_SHAPE));
+                }
+                StmtKind::CameraFollows(self.additive()?)
+            }
+            "ground" => {
+                self.next();
+                StmtKind::Ground(self.asset_source(line, GROUND_WHAT)?)
             }
             "hide" => return Err(MonsoonError::new(line, HIDE_NOT_YET)),
             "when" => return self.when(depth),
@@ -379,6 +527,7 @@ impl Parser<'_> {
             (TokenKind::Word, "size") => Some(Prop::Size),
             (TokenKind::Word, "text") => Some(Prop::Text),
             (TokenKind::Word, "picture") => Some(Prop::Picture),
+            (TokenKind::Word, "speed") => Some(Prop::Speed),
             _ => None,
         }
     }
@@ -437,9 +586,19 @@ impl Parser<'_> {
         if depth > 0 {
             return Err(MonsoonError::new(line, EVENT_NESTED));
         }
+        let is_word = |t: &Token, w: &str| t.kind == TokenKind::Word && t.value == w;
+        let article = |t: &Token| t.kind == TokenKind::Name && (t.value == "a" || t.value == "an");
+        // `a slime touches ...` and `a coin is clicked`: an article before a name that is
+        // followed by `touches` or `is clicked`. `when a key` is still the letter A.
+        let skip_article = article(self.peek())
+            && self.peek_at(1).kind == TokenKind::Name
+            && (is_word(self.peek_at(2), "touches")
+                || (is_word(self.peek_at(2), "is") && is_word(self.peek_at(3), "clicked")));
+        if skip_article {
+            self.next();
+        }
         let first = self.peek().clone();
         let second = self.peek_at(1).clone();
-        let is_word = |t: &Token, w: &str| t.kind == TokenKind::Word && t.value == w;
         let trigger = if is_word(&second, "key") {
             let key = match (first.kind, first.value.as_str()) {
                 (TokenKind::Word, "left") => Some(Key::Left),
@@ -460,7 +619,12 @@ impl Parser<'_> {
             self.next();
             EventTrigger::Key(key)
         } else if first.kind == TokenKind::Name && is_word(&second, "touches") {
-            let third = self.peek_at(2).clone();
+            // After `touches`, `a` or `an` is an article when a name follows it.
+            let mut ahead = 2;
+            if article(self.peek_at(2)) && self.peek_at(3).kind == TokenKind::Name {
+                ahead = 3;
+            }
+            let third = self.peek_at(ahead).clone();
             let other = if is_word(&third, "edge") {
                 EventOther::Edge
             } else if third.kind == TokenKind::Name {
@@ -468,9 +632,9 @@ impl Parser<'_> {
             } else {
                 return Err(MonsoonError::new(line, WHEN_SHAPE));
             };
-            self.next();
-            self.next();
-            self.next();
+            for _ in 0..=ahead {
+                self.next();
+            }
             EventTrigger::Touches {
                 thing: first.value,
                 other,
@@ -559,6 +723,10 @@ impl Parser<'_> {
                 name: t.value,
                 value: self.expr()?,
             }
+        } else if self.at_behaviour_word() {
+            let thing = Expr { line, kind: ExprKind::Name(t.value) };
+            let behaviour = self.behaviour(line)?;
+            StmtKind::Behave { thing, behaviour }
         } else if self.eat_word("with") {
             StmtKind::CallStmt {
                 name: t.value,
@@ -581,6 +749,49 @@ impl Parser<'_> {
         };
         self.end_of_line()?;
         Ok(Stmt { line, kind })
+    }
+
+    /// Is the next word one that gives a thing a behaviour?
+    fn at_behaviour_word(&self) -> bool {
+        self.behaviour_word_at(0)
+    }
+
+    fn behaviour_word_at(&self, ahead: usize) -> bool {
+        let t = self.peek_at(ahead);
+        t.kind == TokenKind::Word && matches!(t.value.as_str(), "moves" | "chases" | "follows" | "wanders" | "stops")
+    }
+
+    /// What comes after the thing in `hero moves with arrow keys`, `slime chases hero`, ...
+    fn behaviour(&mut self, line: usize) -> PResult<BehaviourSyntax> {
+        let word = self.next().value;
+        Ok(match word.as_str() {
+            "moves" => {
+                let bad = || MonsoonError::new(line, MOVES_WITH);
+                if !self.eat_word("with") {
+                    return Err(bad());
+                }
+                let set = match (self.peek().kind, self.peek().value.as_str()) {
+                    (TokenKind::Name, "arrow") => KeySet::Arrows,
+                    (TokenKind::Name, "wasd") => KeySet::Wasd,
+                    _ => return Err(bad()),
+                };
+                self.next();
+                if !(self.peek().kind == TokenKind::Name && self.peek().value == "keys") {
+                    return Err(bad());
+                }
+                self.next();
+                BehaviourSyntax::MovesWith(set)
+            }
+            "chases" | "follows" => {
+                if self.at_line_end() {
+                    return Err(self.not_understood());
+                }
+                let target = self.additive()?;
+                if word == "chases" { BehaviourSyntax::Chases(target) } else { BehaviourSyntax::Follows(target) }
+            }
+            "wanders" => BehaviourSyntax::Wanders,
+            _ => BehaviourSyntax::Stops,
+        })
     }
 
     fn if_statement(&mut self, depth: usize) -> PResult<Stmt> {
@@ -1001,6 +1212,15 @@ impl Parser<'_> {
                 self.next();
                 (ExprKind::Bool(t.value == "yes"), 0)
             }
+            "that" => {
+                self.next();
+                let name = self.peek().clone();
+                if name.kind != TokenKind::Name {
+                    return Err(MonsoonError::new(line, THAT_NOT_GROUP));
+                }
+                self.next();
+                (ExprKind::That(name.value), 0)
+            }
             "ask" => {
                 self.next();
                 self.deeper()?;
@@ -1122,12 +1342,22 @@ impl Parser<'_> {
         }
     }
 
+    /// The `screen` after an `on` (the `on` is the next token).
+    fn on_screen(&mut self, line: usize) -> PResult<bool> {
+        self.next();
+        if !self.eat_word("screen") {
+            return Err(MonsoonError::new(line, ON_SCREEN));
+        }
+        Ok(true)
+    }
+
     /// The rest of a picture after `picture`: its source, then `size` and `at` in any order.
     fn picture(&mut self, line: usize) -> PResult<(ExprKind, usize)> {
         let source = self.asset_source(line, PICTURE_WHAT)?;
         let mut deepest = 0;
         let mut size = None;
         let mut at = None;
+        let mut on_screen = false;
         loop {
             let t = self.peek().clone();
             if t.kind != TokenKind::Word {
@@ -1151,11 +1381,13 @@ impl Parser<'_> {
                 let (y, yd) = self.additive_d()?;
                 deepest = deepest.max(xd).max(yd);
                 at = Some((bx(x), bx(y)));
+            } else if t.value == "on" && !on_screen {
+                on_screen = self.on_screen(t.line)?;
             } else {
                 break;
             }
         }
-        Ok((ExprKind::Picture { source, size, at }, deepest))
+        Ok((ExprKind::Picture { source, size, at, on_screen }, deepest))
     }
 
     /// The rest of a shape after `circle`, `square` or `text`: its text, then its options in any order.
@@ -1173,6 +1405,7 @@ impl Parser<'_> {
         let mut colour = None;
         let mut size = None;
         let mut at = None;
+        let mut on_screen = false;
         loop {
             let t = self.peek().clone();
             if t.kind == TokenKind::Name {
@@ -1200,6 +1433,8 @@ impl Parser<'_> {
                 let (y, yd) = self.additive_d()?;
                 deepest = deepest.max(xd).max(yd);
                 at = Some((bx(x), bx(y)));
+            } else if t.value == "on" && !on_screen {
+                on_screen = self.on_screen(t.line)?;
             } else {
                 break;
             }
@@ -1210,6 +1445,7 @@ impl Parser<'_> {
             size,
             at,
             text,
+            on_screen,
         };
         Ok((kind, deepest))
     }

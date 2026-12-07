@@ -13,6 +13,23 @@ pub enum Key {
     Letter(char),
 }
 
+/// The keys `moves with` listens to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeySet {
+    Arrows,
+    Wasd,
+}
+
+/// What a `Behave` line gives a thing.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BehaviourSyntax {
+    MovesWith(KeySet),
+    Chases(Expr),
+    Follows(Expr),
+    Wanders,
+    Stops,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Expr {
     pub line: usize,
@@ -66,13 +83,19 @@ pub enum ExprKind {
         size: Option<Box<Expr>>,
         at: Option<(Box<Expr>, Box<Expr>)>,
         text: Option<Box<Expr>>,
+        /// Fixed to the screen instead of the world.
+        on_screen: bool,
     },
     /// `picture knight` or `picture "hero.png"`, with the options the student gave.
     Picture {
         source: AssetSource,
         size: Option<Box<Expr>>,
         at: Option<(Box<Expr>, Box<Expr>)>,
+        /// Fixed to the screen instead of the world.
+        on_screen: bool,
     },
+    /// `that coin`: the thing of that group a `when` block is about.
+    That(String),
     /// `x of ball`, `colour of ball`, ...
     Prop {
         prop: Prop,
@@ -96,6 +119,7 @@ pub enum Prop {
     Colour,
     Text,
     Picture,
+    Speed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,20 +251,54 @@ pub enum StmtKind {
         thing: Expr,
         value: Expr,
     },
+    /// `hero moves with arrow keys`, `slime chases hero`, `old_man wanders`, `slime stops`.
+    Behave {
+        thing: Expr,
+        behaviour: BehaviourSyntax,
+    },
     Background(Expr),
+    /// `camera follows hero`.
+    CameraFollows(Expr),
+    /// `ground grass` or `ground "sand.png"`: the picture tiled under the whole world.
+    Ground(AssetSource),
     PlaySound(AssetSource),
     PlayMusic(AssetSource),
     StopMusic,
     /// A picture on a line of its own, like `picture key at 3, 3`: made, but not named.
     PictureLine(Expr),
     RemoveThing(Expr),
+    /// `add coin at 7, 2`: a new member of a legend group.
+    AddToGroup {
+        group: String,
+        x: Expr,
+        y: Expr,
+    },
     Event {
         trigger: EventTrigger,
         body: Vec<Stmt>,
     },
 }
 
+/// The rows of a `world` map: the line `world` is on, and each row with its own line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorldMap {
+    pub line: usize,
+    pub rows: Vec<(usize, String)>,
+}
+
+/// A legend line like `T is tree, solid`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Legend {
+    pub line: usize,
+    pub ch: char,
+    pub name: String,
+    pub solid: bool,
+    pub picture: Option<AssetSource>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
     pub body: Vec<Stmt>,
+    pub world: Option<WorldMap>,
+    pub legend: Vec<Legend>,
 }

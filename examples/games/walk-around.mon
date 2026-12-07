@@ -1,0 +1,4 @@
+# Walk a knight around the grass with the arrow keys.
+ground grass
+hero = picture knight
+hero moves with arrow keys

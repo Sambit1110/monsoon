@@ -1,6 +1,8 @@
 //! Turns Monsoon source text into tokens, with indentation as indent/dedent.
 
-use crate::errors::MonsoonError;
+use crate::errors::{
+    MAP_CHAR, MAP_DIGIT, MAP_EMPTY, MAP_HASH, MAP_ROW_INDENT, MAP_TWO, MonsoonError,
+};
 use crate::habits::{find_habit, is_combining_mark};
 use crate::tokens::{Token, TokenKind, is_keyword};
 
@@ -70,8 +72,49 @@ fn tok(kind: TokenKind, value: impl Into<String>, line: usize) -> Token {
     }
 }
 
+/// A map being read: the line `world` is on, how far rows are indented, and how many rows so far.
+struct MapState {
+    line: usize,
+    edge: Option<usize>,
+    rows: usize,
+}
+
+/// Check one row of a map (already cut at the map's left edge), reporting the first bad character.
+fn check_map_row(text: &str, row: usize, line: usize) -> Result<(), MonsoonError> {
+    for c in text.chars() {
+        let message = match c {
+            ' ' | '.' => continue,
+            '#' => MAP_HASH,
+            '0'..='9' => MAP_DIGIT,
+            c if c.is_ascii_graphic() => continue,
+            _ => MAP_CHAR,
+        };
+        let shown = if c == '\t' { "tab".to_string() } else { c.to_string() };
+        return Err(MonsoonError::new(
+            line,
+            message.replace("{row}", &row.to_string()).replace("{c}", &shown),
+        ));
+    }
+    Ok(())
+}
+
+/// The first character of a legend line like `@ is hero`: a symbol or digit at the left edge,
+/// then ` is `. Letters stay ordinary names; the parser reads those.
+fn legend_char(rest: &str) -> Option<char> {
+    let c = rest.chars().next()?;
+    if !c.is_ascii_graphic() || c.is_ascii_alphabetic() || c == '#' {
+        return None;
+    }
+    let after = rest[1..].strip_prefix(' ')?.trim_start();
+    let is = after.get(..2)?;
+    let end_ok = after[2..].chars().next().is_none_or(|n| n == ' ');
+    (is.eq_ignore_ascii_case("is") && end_ok).then_some(c)
+}
+
 pub fn tokenize(source: &str) -> Result<Vec<Token>, MonsoonError> {
     let mut tokens = Vec::new();
+    let mut map: Option<MapState> = None;
+    let mut world_line: Option<usize> = None;
     let mut levels = vec![Level { width: 0, ch: None }];
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let source: String = source
@@ -87,15 +130,61 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, MonsoonError> {
         let line = index + 1;
         let rest = text.trim_start_matches([' ', '\t']);
         let indent = &text[..text.len() - rest.len()];
+        if let Some(m) = &mut map {
+            if rest.trim().is_empty() {
+                continue;
+            }
+            if !indent.is_empty() {
+                let width = indent.chars().count();
+                let edge = *m.edge.get_or_insert(width);
+                m.rows += 1;
+                if width < edge {
+                    return Err(MonsoonError::new(
+                        line,
+                        MAP_ROW_INDENT.replace("{row}", &m.rows.to_string()),
+                    ));
+                }
+                let row: String = text.chars().skip(edge).collect();
+                check_map_row(&row, m.rows, line)?;
+                tokens.push(tok(TokenKind::MapRow, row, line));
+                continue;
+            }
+            if m.rows == 0 {
+                return Err(MonsoonError::new(m.line, MAP_EMPTY));
+            }
+            map = None;
+        }
         if rest.trim().is_empty() || rest.starts_with('#') {
             continue;
+        }
+        if indent.is_empty() && without_note(text).trim().eq_ignore_ascii_case("world") {
+            if world_line.is_some() {
+                return Err(MonsoonError::new(line, MAP_TWO));
+            }
+            world_line = Some(line);
+            map = Some(MapState {
+                line,
+                edge: None,
+                rows: 0,
+            });
         }
         if let Some(habit) = find_habit(without_note(text), line) {
             return Err(habit);
         }
         check_indent(indent, line, &mut levels, &mut tokens)?;
-        tokenize_line(rest, line, &mut tokens)?;
+        match legend_char(rest).filter(|_| indent.is_empty()) {
+            Some(c) => {
+                tokens.push(tok(TokenKind::LegendChar, c.to_string(), line));
+                tokenize_line(&rest[1..], line, &mut tokens)?;
+            }
+            None => tokenize_line(rest, line, &mut tokens)?,
+        }
         tokens.push(tok(TokenKind::Newline, "", line));
+    }
+    if let Some(m) = &map
+        && m.rows == 0
+    {
+        return Err(MonsoonError::new(m.line, MAP_EMPTY));
     }
 
     let last = lines.len();

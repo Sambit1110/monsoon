@@ -1,8 +1,8 @@
 //! The instructions the VM runs, the compiler that makes them, and the listing that shows them.
 
 use crate::ast::{
-    AssetSource, BinOp, CompareOp, Dir, EventOther, EventTrigger, Expr, ExprKind, Key, LogicOp, Prop, Stmt,
-    StmtKind,
+    AssetSource, BinOp, CompareOp, Dir, EventOther, EventTrigger, Expr, ExprKind, Key, KeySet, LogicOp, Prop,
+    Stmt, StmtKind, BehaviourSyntax,
 };
 use crate::checker::{CheckedProgram, assigned_names};
 use crate::engine::ShapeKind;
@@ -87,7 +87,7 @@ pub enum Op {
     /// The end of an event block's chunk.
     EndEvent,
     /// Pops text, y, x, size, colour; pushes the shape.
-    MakeShape(ShapeKind),
+    MakeShape(ShapeKind, bool),
     /// Pops the amount, then the shape.
     Move(Dir),
     /// Pops y, x, then the shape.
@@ -98,10 +98,21 @@ pub enum Op {
     SetProp(Prop),
     /// Pops a shape.
     RemoveThing,
+    /// Gives a thing or group a behaviour. 0 arrow keys, 1 wasd keys, 2 chases, 3 follows,
+    /// 4 wanders, 5 stops. Pops the target first for 2 and 3, then the thing.
+    Behave(u8),
+    /// `that coin`: pushes the thing the event is about. 0 is the trigger's first side, 1 the second.
+    That(u8),
+    /// `add coin at 7, 2`: pops y, x, then the group.
+    AddToGroup,
+    /// `camera follows hero`: pops a shape or group.
+    CameraFollows,
     /// Pops a colour.
     Background,
+    /// `ground`: the constant is the picture's name or file.
+    Ground(u32),
     /// Pops y, x, size; the constant is the picture's name or file; pushes the picture.
-    MakePicture(u32),
+    MakePicture(u32, bool),
     /// `play sound`: the constant is the sound's name or file.
     PlaySound(u32),
     /// `play music`: the constant is the music's file.
@@ -156,6 +167,40 @@ pub struct Program {
     pub is_game: bool,
     /// Every picture and sound file the program names, first use only, in source order.
     pub files: Vec<FileUse>,
+    /// The map under `world`, if the program has one.
+    pub world: Option<World>,
+}
+
+/// A map read from a `world` block. The tile in column `c` of row `r` has `x = c`, `y = r`
+/// (both counted from 1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct World {
+    pub width: u32,
+    pub height: u32,
+    pub tiles: Vec<Tile>,
+    pub groups: Vec<GroupInfo>,
+}
+
+/// One map character that is not empty ground.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tile {
+    pub x: u32,
+    pub y: u32,
+    /// An index into `World::groups`.
+    pub group: u32,
+}
+
+/// One legend line, as a group.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupInfo {
+    pub name: String,
+    /// The global slot that holds the group.
+    pub slot: u32,
+    /// A built-in picture name, or a file name as written.
+    pub picture: String,
+    pub solid: bool,
+    /// True if the legend character appears exactly once in the map.
+    pub single: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,6 +283,17 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
                 Vec::new(),
                 false,
             );
+            c.sides = match trigger {
+                EventTrigger::Touches { thing, other } => {
+                    let mut v = vec![thing.clone()];
+                    if let EventOther::Thing(o) = other {
+                        v.push(o.clone());
+                    }
+                    v
+                }
+                EventTrigger::Clicked(thing) => vec![thing.clone()],
+                _ => Vec::new(),
+            };
             c.statements(body);
             c.emit(Op::EndEvent, last_line(body));
             failed |= c.failed;
@@ -250,6 +306,10 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
     if failed {
         return Err(MonsoonError::new(1, OUR_BUG));
     }
+    let world = build_world(checked, &mut failed);
+    if failed {
+        return Err(MonsoonError::new(1, OUR_BUG));
+    }
     Ok(Program {
         main: c.chunk,
         words,
@@ -257,6 +317,61 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
         events,
         is_game: checked.is_game,
         files: checked.files.clone(),
+        world,
+    })
+}
+
+/// The tiles and groups of the map. One group per legend line, in legend order.
+fn build_world(checked: &CheckedProgram, failed: &mut bool) -> Option<World> {
+    let map = checked.world.as_ref()?;
+    let count = |ch: char| {
+        map.rows
+            .iter()
+            .map(|(_, row)| row.chars().filter(|&c| c == ch).count())
+            .sum::<usize>()
+    };
+    let mut groups = Vec::new();
+    for l in &checked.legend {
+        let Some(slot) = checked.globals.iter().position(|n| *n == l.name) else {
+            *failed = true;
+            continue;
+        };
+        let picture = match &l.picture {
+            Some(AssetSource::BuiltIn(p) | AssetSource::File(p)) => p.clone(),
+            None => l.name.clone(),
+        };
+        groups.push(GroupInfo {
+            name: l.name.clone(),
+            slot: slot as u32,
+            picture,
+            solid: l.solid,
+            single: count(l.ch) == 1,
+        });
+    }
+    let mut tiles = Vec::new();
+    let mut width = 0;
+    for (r, (_, row)) in map.rows.iter().enumerate() {
+        let columns = row.trim_end_matches(' ').chars().count();
+        for (c, ch) in row.chars().enumerate() {
+            if ch == ' ' || ch == '.' {
+                continue;
+            }
+            match checked.legend.iter().position(|l| l.ch == ch) {
+                Some(group) => tiles.push(Tile {
+                    x: c as u32 + 1,
+                    y: r as u32 + 1,
+                    group: group as u32,
+                }),
+                None => *failed = true,
+            }
+        }
+        width = width.max(columns);
+    }
+    Some(World {
+        width: width as u32,
+        height: map.rows.len() as u32,
+        tiles,
+        groups,
     })
 }
 
@@ -296,6 +411,7 @@ fn prop_word(p: Prop) -> &'static str {
         Prop::Colour => "colour",
         Prop::Text => "text",
         Prop::Picture => "picture",
+        Prop::Speed => "speed",
     }
 }
 
@@ -324,6 +440,8 @@ struct Compiler<'a> {
     chunk: Chunk,
     in_word: bool,
     failed: bool,
+    /// The names in an event's trigger, first side first: where `that NAME` looks.
+    sides: Vec<String>,
 }
 
 impl<'a> Compiler<'a> {
@@ -346,6 +464,7 @@ impl<'a> Compiler<'a> {
             },
             in_word,
             failed: false,
+            sides: Vec::new(),
         }
     }
 
@@ -558,6 +677,10 @@ impl<'a> Compiler<'a> {
                 self.expr(e);
                 self.emit(Op::Background, line);
             }
+            StmtKind::Ground(source) => {
+                let c = self.source_constant(source);
+                self.emit(Op::Ground(c), line);
+            }
             StmtKind::PlaySound(source) => {
                 let c = self.source_constant(source);
                 self.emit(Op::PlaySound(c), line);
@@ -569,9 +692,37 @@ impl<'a> Compiler<'a> {
             StmtKind::StopMusic => {
                 self.emit(Op::StopMusic, line);
             }
+            StmtKind::Behave { thing, behaviour } => {
+                self.expr(thing);
+                let code = match behaviour {
+                    BehaviourSyntax::MovesWith(KeySet::Arrows) => 0,
+                    BehaviourSyntax::MovesWith(KeySet::Wasd) => 1,
+                    BehaviourSyntax::Chases(t) => {
+                        self.expr(t);
+                        2
+                    }
+                    BehaviourSyntax::Follows(t) => {
+                        self.expr(t);
+                        3
+                    }
+                    BehaviourSyntax::Wanders => 4,
+                    BehaviourSyntax::Stops => 5,
+                };
+                self.emit(Op::Behave(code), line);
+            }
+            StmtKind::CameraFollows(e) => {
+                self.expr(e);
+                self.emit(Op::CameraFollows, line);
+            }
             StmtKind::RemoveThing(e) => {
                 self.expr(e);
                 self.emit(Op::RemoveThing, line);
+            }
+            StmtKind::AddToGroup { group, x, y } => {
+                self.expr(&Expr { line, kind: ExprKind::Name(group.clone()) });
+                self.expr(x);
+                self.expr(y);
+                self.emit(Op::AddToGroup, line);
             }
             // Event blocks are compiled into their own chunks; the checker keeps them top-level.
             StmtKind::Event { .. } => {}
@@ -592,6 +743,12 @@ impl<'a> Compiler<'a> {
     fn expr(&mut self, e: &Expr) {
         let line = e.line;
         match &e.kind {
+            ExprKind::That(name) => match self.sides.iter().position(|n| n == name) {
+                Some(side) => {
+                    self.emit(Op::That(side as u8), line);
+                }
+                None => self.failed = true,
+            },
             ExprKind::Num(n) => {
                 let c = self.constant(Value::Number(*n));
                 self.emit(Op::Constant(c), line);
@@ -708,6 +865,7 @@ impl<'a> Compiler<'a> {
                 size,
                 at,
                 text,
+                on_screen,
             } => {
                 let colour = colour.as_deref().unwrap_or("white");
                 let c = self.constant(Value::Text(colour.into()));
@@ -733,9 +891,9 @@ impl<'a> Compiler<'a> {
                         self.emit(Op::Constant(c), line);
                     }
                 }
-                self.emit(Op::MakeShape(*shape), line);
+                self.emit(Op::MakeShape(*shape, *on_screen), line);
             }
-            ExprKind::Picture { source, size, at } => {
+            ExprKind::Picture { source, size, at, on_screen } => {
                 match size {
                     Some(s) => self.expr(s),
                     None => self.default_number(1.0, line),
@@ -751,7 +909,7 @@ impl<'a> Compiler<'a> {
                     }
                 }
                 let c = self.source_constant(source);
-                self.emit(Op::MakePicture(c), line);
+                self.emit(Op::MakePicture(c, *on_screen), line);
             }
             ExprKind::Prop { prop, thing } => {
                 self.expr(thing);
@@ -868,14 +1026,22 @@ fn op_text(program: &Program, chunk: &Chunk, op: &Op) -> String {
         Op::Wait => "wait".into(),
         Op::End => "end".into(),
         Op::EndEvent => "end of event".into(),
-        Op::MakeShape(k) => format!("make {}", k.name()),
+        Op::MakeShape(k, on) => format!("make {}{}", k.name(), if *on { " on screen" } else { "" }),
         Op::Move(d) => format!("move {}", dir_word(*d)),
         Op::MoveTo => "move to".into(),
         Op::GetProp(p) => format!("get {} of", prop_word(*p)),
         Op::SetProp(p) => format!("set {} of", prop_word(*p)),
         Op::RemoveThing => "remove shape".into(),
+        Op::Behave(c) => format!(
+            "behave {}",
+            ["arrow keys", "wasd keys", "chases", "follows", "wanders", "stops"].get(*c as usize).unwrap_or(&"?")
+        ),
+        Op::That(side) => format!("that (side {side})"),
+        Op::AddToGroup => "add to group".into(),
+        Op::CameraFollows => "camera follows".into(),
         Op::Background => "background".into(),
-        Op::MakePicture(c) => format!("make picture {}", constant_text(chunk, *c)),
+        Op::Ground(c) => format!("ground {}", constant_text(chunk, *c)),
+        Op::MakePicture(c, on) => format!("make picture {}{}", constant_text(chunk, *c), if *on { " on screen" } else { "" }),
         Op::PlaySound(c) => format!("play sound {}", constant_text(chunk, *c)),
         Op::PlayMusic(c) => format!("play music {}", constant_text(chunk, *c)),
         Op::StopMusic => "stop music".into(),

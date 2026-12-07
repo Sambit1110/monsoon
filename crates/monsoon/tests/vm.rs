@@ -733,6 +733,7 @@ mod tasks {
                 .collect(),
             is_game: true,
             files: vec![],
+            world: None,
         }
     }
 
@@ -765,7 +766,7 @@ mod tasks {
         let mut vm = Vm::new(&p);
         let mut host = ScriptedHost::new(&[]);
         assert_eq!(vm.run(&mut host, 100), Step::Finished);
-        let (t1, t2) = (vm.start_event(0), vm.start_event(0));
+        let (t1, t2) = (vm.start_event(0, [None, None]), vm.start_event(0, [None, None]));
         assert_ne!(t1, t2);
         assert_eq!(vm.run_task(t1, &mut host, 100), Step::Wait(1.0));
         assert_eq!(vm.run_task(t2, &mut host, 100), Step::Wait(1.0));
@@ -785,12 +786,12 @@ mod tasks {
         let mut host = ScriptedHost::new(&[]);
         let mut last = 0;
         for _ in 0..10_000 {
-            last = vm.start_event(0);
+            last = vm.start_event(0, [None, None]);
             assert_eq!(vm.run_task(last, &mut host, 100), Step::EventDone);
         }
         assert_eq!(vm.live_tasks(), 1); // only main
         assert_eq!(vm.run_task(last, &mut host, 100), Step::EventDone);
-        assert_eq!(vm.start_event(0), last + 1);
+        assert_eq!(vm.start_event(0, [None, None]), last + 1);
     }
 
     #[test]
@@ -800,7 +801,7 @@ mod tasks {
         let p = program(main_sets_zero(), vec![], vec![event, forever], 1);
         let mut vm = Vm::new(&p);
         let mut host = ScriptedHost::new(&[]);
-        let (t, other) = (vm.start_event(0), vm.start_event(1));
+        let (t, other) = (vm.start_event(0, [None, None]), vm.start_event(1, [None, None]));
         assert_eq!(vm.run_task(other, &mut host, 5), Step::SliceUsed);
         assert_eq!(vm.run_task(t, &mut host, 100), Step::Finished);
         assert!(vm.stopped());
@@ -818,7 +819,7 @@ mod tasks {
         let p = program(main_sets_zero(), vec![], vec![event], 2);
         let mut vm = Vm::new(&p);
         let mut host = ScriptedHost::new(&[]);
-        let (a, b) = (vm.start_event(0), vm.start_event(0));
+        let (a, b) = (vm.start_event(0, [None, None]), vm.start_event(0, [None, None]));
         let Step::Error(e) = vm.run_task(a, &mut host, 100) else {
             panic!("expected an error");
         };
@@ -839,7 +840,7 @@ mod tasks {
         let p = program(main_sets_zero(), vec![word], vec![event], 1);
         let mut vm = Vm::new(&p);
         let mut host = ScriptedHost::new(&[]);
-        let t = vm.start_event(0);
+        let t = vm.start_event(0, [None, None]);
         let step = loop {
             match vm.run_task(t, &mut host, 1000) {
                 Step::SliceUsed => {}

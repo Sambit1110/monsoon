@@ -79,6 +79,8 @@ pub const PICTURE_NEEDS_QUOTES: &str = "After `picture of`, put the picture's na
 pub const PICTURE_WHAT: &str = "`picture` needs a picture name or a file name in quotes, like `picture knight` or `picture \"hero.png\"`.";
 pub const PICTURE_COLOUR: &str = "A picture keeps its own colours, so it can't be `{word}`. For a coloured shape, use `circle {word}` or `square {word}`.";
 pub const PLAY_WHAT: &str = "A `play` line looks like `play sound coin` or `play music \"song.ogg\"`.";
+pub const MOVES_WITH: &str = "A `moves with` line looks like `hero moves with arrow keys` or `hero moves with wasd keys`.";
+pub const SPEED_NEGATIVE: &str = "A speed can't be less than 0. Use 0 to keep it still.";
 pub const GAMES_ONLY: &str = "`{word}` works in games. To make a game, add a picture or a shape, like `hero = picture knight`.";
 pub const PICTURE_ONLY: &str = "Only a picture has `picture of`, like `chest = picture chest`.";
 pub const NO_COLOUR: &str = "A picture keeps its own colours, so it has no `colour of`.";
@@ -90,3 +92,27 @@ pub const FILE_MISSING: &str = "Can't find the {kind} {file} next to {mon}.";
 pub const FILE_BROKEN: &str = "Monsoon couldn't read {file}. Check that it really is a {format} file.";
 pub const PICTURE_TOO_BIG: &str = "{file} is {w} × {h} pixels. Pictures can be at most 2048 × 2048.";
 pub const FILE_TOO_BIG: &str = "{file} is too big. Picture and sound files can be at most 20 MB.";
+
+// Maps and legends, found while reading the program.
+pub const MAP_TWO: &str = "A program can have only one `world`.";
+pub const MAP_EMPTY: &str = "A `world` needs rows of map under it, indented, like `    TTTT`.";
+pub const MAP_HASH: &str = "`#` starts a note in Monsoon, so row {row} of the map can't use it. Use another character, like `W` for a wall.";
+pub const MAP_DIGIT: &str = "Row {row} of the map has `{c}`. Digits are for doors between areas, so use another character.";
+pub const MAP_CHAR: &str = "Row {row} of the map has `{c}`, which isn't on an ordinary keyboard. Use a letter or a symbol like `~` or `*`.";
+pub const MAP_ROW_INDENT: &str = "Row {row} of the map starts further left than the first row. Every row must start in the same column as the first.";
+pub const LEGEND_MISSING: &str = "Row {row} of the map uses `{c}`, but no line says what it is. Add a line like `{c} is tree, solid`.";
+pub const LEGEND_NO_MAP: &str = "`{c} is {name}` says what `{c}` means in a map, but this program has no `world`.";
+pub const LEGEND_TWICE: &str = "`{c}` already has a line saying what it is, on line {line}.";
+pub const LEGEND_SHAPE: &str = "A legend line looks like `T is tree, solid` or `@ is hero, picture knight`.";
+pub const LEGEND_CHAR: &str = "`{c}` can't be used in a map: `.` and spaces are empty ground, `#` starts a note, and digits are for doors.";
+pub const LEGEND_NEEDS_PICTURE: &str = "`{name}` isn't a built-in picture, so say which picture to use, like `{c} is {name}, picture knight`.";
+pub const LEGEND_KEYWORD: &str = "`{name}` is a Monsoon word, so a group can't be called `{name}`. Use another name with the picture, like `{c} is gold_{name}, picture {name}`.";
+pub const GROUP_SET: &str = "`{name}` is a group from the map's legend, so it can't be set to something else. Use another name.";
+pub const GROUND_WHAT: &str = "`ground` needs a picture name or a PNG file in quotes, like `ground dirt` or `ground \"sand.png\"`.";
+pub const THAT_OUTSIDE: &str = "`that {name}` only works inside a `when` block about {article} {name}, like `when hero touches {article} {name}`.";
+pub const THAT_NOT_GROUP: &str = "`that` goes before a group from the map's legend, like `that coin`.";
+pub const ADD_GROUP_ONLY: &str = "`add … at` only works with a group from the map's legend, like `add coin at 7, 2`.";
+pub const CAMERA_SHAPE: &str = "A `camera` line looks like `camera follows hero`.";
+pub const ON_SCREEN: &str = "`on` is used as `on screen`, like `label = text \"Coins: 0\" on screen at 1, 1`.";
+pub const GROUP_MANY: &str = "{name} has {n} things in it. Inside a `when` block, use `that {name}`.";
+pub const GROUP_EMPTY: &str = "There are no {name} things left in the game.";

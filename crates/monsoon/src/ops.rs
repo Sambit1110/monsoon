@@ -1,9 +1,11 @@
 //! What each Monsoon operation does at run time, and the message when it can't.
 
 use crate::ast::{Dir, Prop};
-use crate::engine::{Colour, Engine, ShapeKind, ThingId};
+use crate::ast::KeySet;
+use crate::engine::{Behaviour, Colour, Engine, ShapeKind, Target, ThingId};
+use crate::moving::WanderState;
 use crate::errors::{
-    LIST_TOO_BIG, MonsoonError, NEEDS_TEXT, NO_COLOUR, PICTURE_ONLY, PICTURE_RUNTIME, SIZE_POSITIVE,
+    GROUP_EMPTY, GROUP_MANY, LIST_TOO_BIG, MonsoonError, NEEDS_TEXT, NO_COLOUR, PICTURE_ONLY, PICTURE_RUNTIME, SIZE_POSITIVE, SPEED_NEGATIVE,
     TEXT_ONLY, TEXT_TOO_LONG, TOO_BIG,
 };
 use crate::value::{List, Value, format_value, same, shown_len, tidy_number};
@@ -361,28 +363,66 @@ fn kind_name(v: &Value) -> &'static str {
         Value::Bool(_) => "yes/no",
         Value::List(_) => "a list",
         Value::Thing(_) => "a shape",
+        Value::Group(_) => "a group",
     }
 }
 
+/// The value for a thing, with its label.
+pub fn thing_value(stage: &Engine, id: ThingId) -> Value {
+    let t = stage.thing(id);
+    Value::Thing(crate::value::Thing { id, kind: t.kind, label: t.label.clone() })
+}
+
+/// The message for a thing that was taken out of the game.
+fn removed_message(stage: &Engine, id: ThingId) -> String {
+    let t = stage.thing(id);
+    let name = match t.group {
+        Some(g) => stage.group_name(g).to_string(),
+        None => t.kind.name().to_string(),
+    };
+    format!("That {name} has been removed from the game.")
+}
+
+fn not_a_shape<T>(word: &str, v: &Value, line: usize) -> Res<T> {
+    fail(
+        line,
+        format!(
+            "`{word}` needs a shape, like `ball = circle red`, but this is {}.",
+            kind_name(v)
+        ),
+    )
+}
+
 /// The shape a value is, or the message for a value that isn't one or was removed.
+/// A group with one thing in it is that thing; a group with more or none is an error.
 fn shape_of(word: &str, v: &Value, stage: &Engine, line: usize) -> Res<ThingId> {
     match v {
         Value::Thing(t) => {
             if stage.thing(t.id).removed {
-                return fail(
-                    line,
-                    format!("That {} has been removed from the game.", t.kind.name()),
-                );
+                return fail(line, removed_message(stage, t.id));
             }
             Ok(t.id)
         }
-        other => fail(
-            line,
-            format!(
-                "`{word}` needs a shape, like `ball = circle red`, but this is {}.",
-                kind_name(other)
-            ),
-        ),
+        Value::Group(g) => {
+            let members = stage.members(g.id);
+            match members.len() {
+                1 => Ok(members[0]),
+                0 => fail(line, GROUP_EMPTY.replace("{name}", &g.name)),
+                n => fail(
+                    line,
+                    GROUP_MANY.replace("{name}", &g.name).replace("{n}", &n.to_string()),
+                ),
+            }
+        }
+        other => not_a_shape(word, other, line),
+    }
+}
+
+/// Every shape a command reaches: the shape itself, or every member of a group.
+fn shapes_of(word: &str, v: &Value, stage: &Engine, line: usize) -> Res<Vec<ThingId>> {
+    match v {
+        Value::Group(g) => Ok(stage.members(g.id)),
+        other => shape_of(word, other, stage, line).map(|id| vec![id]),
     }
 }
 
@@ -432,6 +472,7 @@ pub fn make_shape(
     x: &Value,
     y: &Value,
     text: &Value,
+    on_screen: bool,
     line: usize,
 ) -> Res<Value> {
     let colour = colour_for(colour, line)?;
@@ -439,8 +480,8 @@ pub fn make_shape(
     let x = number_for("x of", "x of ball = 5", x, line)?;
     let y = number_for("y of", "y of ball = 5", y, line)?;
     let text = if kind == ShapeKind::Text { show(text, line)? } else { String::new() };
-    let id = stage.make(kind, colour, size, x, y, text);
-    Ok(Value::Thing(crate::value::Thing { id, kind }))
+    let id = stage.make_on(kind, colour, size, x, y, text, on_screen);
+    Ok(thing_value(stage, id))
 }
 
 /// The picture a name (a built-in or a file the program names) stands for.
@@ -451,41 +492,73 @@ fn picture_named(stage: &Engine, name: &str, line: usize) -> Res<crate::assets::
     }
 }
 
+/// Sets the ground to a picture, by its name or file.
+pub fn set_ground(stage: &mut Engine, name: &str, line: usize) -> Res<()> {
+    let picture = picture_named(stage, name, line)?;
+    stage.set_ground(Some(picture));
+    Ok(())
+}
+
 /// Makes a picture from its name or file and size, x and y values.
-pub fn make_picture(stage: &mut Engine, name: &str, size: &Value, x: &Value, y: &Value, line: usize) -> Res<Value> {
+pub fn make_picture(stage: &mut Engine, name: &str, size: &Value, x: &Value, y: &Value, on_screen: bool, line: usize) -> Res<Value> {
     let picture = picture_named(stage, name, line)?;
     let size = size_for(size, line)?;
     let x = number_for("x of", "x of ball = 5", x, line)?;
     let y = number_for("y of", "y of ball = 5", y, line)?;
-    let id = stage.make_picture(picture, size, x, y);
-    Ok(Value::Thing(crate::value::Thing { id, kind: ShapeKind::Picture }))
+    let id = stage.make_picture_on(picture, size, x, y, on_screen);
+    Ok(thing_value(stage, id))
 }
 
 pub fn move_shape(stage: &mut Engine, thing: &Value, dir: Dir, amount: &Value, line: usize) -> Res<()> {
-    let id = shape_of("move", thing, stage, line)?;
+    let ids = shapes_of("move", thing, stage, line)?;
     let n = number_for("move", "move ball left 1", amount, line)?;
-    let t = stage.thing(id);
-    let (x, y) = match dir {
-        Dir::Left => (t.x - n, t.y),
-        Dir::Right => (t.x + n, t.y),
-        Dir::Up => (t.x, t.y - n),
-        Dir::Down => (t.x, t.y + n),
+    let (dx, dy) = match dir {
+        Dir::Left => (-n, 0.0),
+        Dir::Right => (n, 0.0),
+        Dir::Up => (0.0, -n),
+        Dir::Down => (0.0, n),
     };
-    if !x.is_finite() || !y.is_finite() {
-        return fail(line, TOO_BIG);
+    // Farthest along the move first, so a solid group is not blocked by its own members.
+    // The sort is stable: ties keep the order they were made in.
+    let mut ids = ids;
+    let sign = |v: f64| if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 };
+    let (sx, sy) = (sign(dx), sign(dy));
+    ids.sort_by(|&a, &b| {
+        let (a, b) = (stage.thing(a), stage.thing(b));
+        let (ka, kb) = (a.x * sx + a.y * sy, b.x * sx + b.y * sy);
+        kb.partial_cmp(&ka).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    for id in ids {
+        let t = stage.thing(id);
+        if !(t.x + dx).is_finite() || !(t.y + dy).is_finite() {
+            return fail(line, TOO_BIG);
+        }
+        stage.move_by(id, dx, dy);
     }
-    stage.set_position(id, x, y);
     Ok(())
 }
 
 pub fn move_to(stage: &mut Engine, thing: &Value, x: &Value, y: &Value, line: usize) -> Res<()> {
-    let id = shape_of("move", thing, stage, line)?;
+    let ids = shapes_of("move", thing, stage, line)?;
     let x = number_for("move to", "move ball to 3, 4", x, line)?;
     let y = number_for("move to", "move ball to 3, 4", y, line)?;
     if !x.is_finite() || !y.is_finite() {
         return fail(line, TOO_BIG);
     }
-    stage.set_position(id, x, y);
+    for id in ids {
+        stage.jump(id, x, y);
+    }
+    Ok(())
+}
+
+/// `add coin at 7, 2`: a new member of the group, with the legend's picture.
+pub fn add_to_group(stage: &mut Engine, group: &Value, x: &Value, y: &Value, line: usize) -> Res<()> {
+    let Value::Group(g) = group else {
+        return fail(line, crate::errors::ADD_GROUP_ONLY);
+    };
+    let x = finite_for("add … at", "add coin at 7, 2", x, line)?;
+    let y = finite_for("add … at", "add coin at 7, 2", y, line)?;
+    stage.add_member(g.id, x, y);
     Ok(())
 }
 
@@ -497,6 +570,7 @@ fn prop_word(prop: Prop) -> &'static str {
         Prop::Colour => "colour of",
         Prop::Text => "text of",
         Prop::Picture => "picture of",
+        Prop::Speed => "speed of",
     }
 }
 
@@ -507,6 +581,7 @@ pub fn get_prop(stage: &Engine, prop: Prop, thing: &Value, line: usize) -> Res<V
         Prop::X => Value::Number(t.x),
         Prop::Y => Value::Number(t.y),
         Prop::Size => Value::Number(t.size),
+        Prop::Speed => Value::Number(t.speed),
         Prop::Colour if t.kind == ShapeKind::Picture => return fail(line, NO_COLOUR),
         Prop::Colour => Value::Text(t.colour.name().into()),
         Prop::Text if t.kind == ShapeKind::Text => Value::Text(t.text.as_str().into()),
@@ -518,20 +593,48 @@ pub fn get_prop(stage: &Engine, prop: Prop, thing: &Value, line: usize) -> Res<V
     })
 }
 
+fn speed_for(v: &Value, line: usize) -> Res<f64> {
+    let n = number_for("speed of", "speed of hero = 2", v, line)?;
+    if n.is_nan() || n.is_infinite() {
+        fail(line, TOO_BIG)
+    } else if n < 0.0 {
+        fail(line, SPEED_NEGATIVE)
+    } else {
+        Ok(n)
+    }
+}
+
 pub fn set_prop(stage: &mut Engine, prop: Prop, thing: &Value, value: &Value, line: usize) -> Res<()> {
-    let id = shape_of(prop_word(prop), thing, stage, line)?;
+    if prop == Prop::Speed
+        && let Value::Group(g) = thing
+    {
+        let speed = speed_for(value, line)?;
+        stage.set_group_speed(g.id, speed);
+        return Ok(());
+    }
+    for id in shapes_of(prop_word(prop), thing, stage, line)? {
+        set_prop_of(stage, id, prop, value, line)?;
+    }
+    Ok(())
+}
+
+fn set_prop_of(stage: &mut Engine, id: ThingId, prop: Prop, value: &Value, line: usize) -> Res<()> {
     match prop {
         Prop::X => {
             let x = finite_for("x of", "x of ball = 5", value, line)?;
             let y = stage.thing(id).y;
-            stage.set_position(id, x, y);
+            stage.jump(id, x, y);
         }
         Prop::Y => {
             let y = finite_for("y of", "y of ball = 5", value, line)?;
             let x = stage.thing(id).x;
-            stage.set_position(id, x, y);
+            stage.jump(id, x, y);
         }
-        Prop::Size => stage.thing_mut(id).size = size_for(value, line)?,
+        Prop::Speed => stage.thing_mut(id).speed = speed_for(value, line)?,
+        Prop::Size => {
+            stage.thing_mut(id).size = size_for(value, line)?;
+            stage.reindex(id);
+        }
         Prop::Colour => {
             if stage.thing(id).kind == ShapeKind::Picture {
                 return fail(line, NO_COLOUR);
@@ -543,6 +646,7 @@ pub fn set_prop(stage: &mut Engine, prop: Prop, thing: &Value, value: &Value, li
                 return fail(line, TEXT_ONLY);
             }
             stage.thing_mut(id).text = show(value, line)?;
+            stage.reindex(id);
         }
         Prop::Picture => {
             if stage.thing(id).kind != ShapeKind::Picture {
@@ -558,8 +662,44 @@ pub fn set_prop(stage: &mut Engine, prop: Prop, thing: &Value, value: &Value, li
     Ok(())
 }
 
+/// `hero moves with arrow keys`, `slime chases hero`, ...: on a thing, or on a group (its
+/// members now and later).
+pub fn behave(stage: &mut Engine, code: u8, thing: &Value, target: Option<&Value>, line: usize) -> Res<()> {
+    let behaviour = match code {
+        0 => Some(Behaviour::MovesWith(KeySet::Arrows)),
+        1 => Some(Behaviour::MovesWith(KeySet::Wasd)),
+        2 | 3 => {
+            let t = match target {
+                Some(Value::Thing(t)) => Target::Thing(t.id),
+                Some(Value::Group(g)) => Target::Group(g.id),
+                Some(other) => return not_a_shape(if code == 2 { "chases" } else { "follows" }, other, line),
+                None => return fail(line, crate::errors::OUR_BUG),
+            };
+            Some(if code == 2 { Behaviour::Chases(t) } else { Behaviour::Follows(t) })
+        }
+        4 => Some(Behaviour::Wanders(WanderState::new())),
+        _ => None,
+    };
+    match thing {
+        Value::Group(g) => stage.set_group_behaviour(g.id, behaviour),
+        other => {
+            let id = shape_of("behaviour", other, stage, line)?;
+            stage.set_behaviour(id, behaviour);
+        }
+    }
+    Ok(())
+}
+
+/// `camera follows hero`: the camera follows a thing, or the only member of a group.
+pub fn camera_follows(stage: &mut Engine, target: &Value, line: usize) -> Res<()> {
+    let id = shape_of("camera follows", target, stage, line)?;
+    stage.set_camera(Some(Target::Thing(id)));
+    Ok(())
+}
+
 pub fn remove_shape(stage: &mut Engine, thing: &Value, line: usize) -> Res<()> {
-    let id = shape_of("remove", thing, stage, line)?;
-    stage.remove(id);
+    for id in shapes_of("remove", thing, stage, line)? {
+        stage.remove(id);
+    }
     Ok(())
 }

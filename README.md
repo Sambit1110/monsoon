@@ -90,6 +90,22 @@ monsoon run move-a-ball.mon
 
 A window opens with a red ball in it. Press the arrow keys to move the ball. Press Esc to close the window.
 
+A game can also have a world drawn as a map. Each letter in the map is a thing, and the lines above the map say what the letters mean:
+
+```
+T is tree, solid
+c is coin
+@ is hero, picture knight
+world
+    TTTTTTTT
+    T@....cT
+    T......T
+    T.c....T
+    TTTTTTTT
+hero moves with arrow keys
+camera follows hero
+```
+
 Games can use pictures and sounds too. Monsoon comes with some built in:
 
 ```

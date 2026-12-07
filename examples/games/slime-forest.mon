@@ -1,0 +1,38 @@
+# Collect coins in the forest. Run from the slimes, because one touch ends the game!
+ground grass
+T is tree, solid
+c is coin
+s is slime
+@ is hero, picture knight
+world
+    TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+    T....c..........T..............c.......T
+    T.@.............T.........TT...........T
+    T.......TTT.....T..........T....c......T
+    T...............................T......T
+    T.....c.........TTTT.......c...........T
+    T...............T..............TTT.....T
+    T....T..........T..........s...........T
+    T....T......s...........c..............T
+    T....T....................TT...........T
+    T..c.......TT...........T..............T
+    T..........TT......c....T.......s......T
+    T..............T........T.....c........T
+    T..............T.......................T
+    TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
+
+score = 0
+hero moves with arrow keys
+camera follows hero
+slime chases hero
+speed of slime = 1.5
+label = text "Coins: 0" on screen at 1, 1
+
+when hero touches a coin
+    remove that coin
+    score = score + 1
+    text of label = "Coins: " + score
+
+when hero touches a slime
+    print "The slime got you! You collected " + score + " coins"
+    stop

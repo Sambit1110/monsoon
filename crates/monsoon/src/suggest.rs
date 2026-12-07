@@ -13,6 +13,13 @@ fn distance(a: &[char], b: &[char]) -> usize {
     prev[b.len()]
 }
 
+/// How many single-character edits turn `a` into `b`.
+pub fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    distance(&a, &b)
+}
+
 /// The closest candidate within 2 edits (1 edit for words of 3 letters or fewer), or None.
 pub fn closest_word<'a>(word: &str, candidates: &[&'a str]) -> Option<&'a str> {
     let w: Vec<char> = word.chars().collect();

@@ -9,12 +9,12 @@ forever
     move ball right dx
     move ball down dy
     # Turn around when the ball reaches a side.
-    if x of ball is less than 1
+    if x of ball is at most 1
         dx = 0.12
-    if x of ball is more than 20
+    if x of ball is at least 20
         dx = -0.12
     # Turn around when the ball reaches the top or the bottom.
-    if y of ball is less than 1
+    if y of ball is at most 1
         dy = 0.08
-    if y of ball is more than 15
+    if y of ball is at least 15
         dy = -0.08
