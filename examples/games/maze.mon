@@ -1,0 +1,26 @@
+# Find the treasure! Walk the knight through the maze with the arrow keys.
+W is wall, solid
+@ is hero, picture knight
+g is chest
+world
+    WWWWWWWWWWWWWWWWWWWW
+    W@.................W
+    WWWWWWWWWWWWWWWWWW.W
+    W..................W
+    W.WWWWWWWWWWWWWWWWWW
+    W..................W
+    WWWWWWWWWWWWWWWWWW.W
+    W..................W
+    W.WWWWWWWWWWWWWWWWWW
+    W..................W
+    WWWWWWWWWWWWWWWWWW.W
+    W..................W
+    W.WWWWWWWWWWWWWWWWWW
+    W.................gW
+    WWWWWWWWWWWWWWWWWWWW
+
+hero moves with arrow keys
+
+when hero touches a chest
+    print "You found the treasure!"
+    stop

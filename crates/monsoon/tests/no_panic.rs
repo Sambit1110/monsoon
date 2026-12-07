@@ -415,3 +415,122 @@ fn random_game_programs_never_panic_the_driver() {
     assert!(compiled >= 300, "only {compiled} game programs compiled");
     assert!(failed >= 20, "only {failed} game programs ended in a runtime error");
 }
+
+// ---- worlds ----
+
+/// Legend lines that are wrong on purpose; one is added to some programs.
+const BROKEN_LEGEND_LINES: &[&str] = &[
+    "T is tree, solid, solid", "@ is player", "~ is", "s is slime, big", "5 is grass",
+    "T is tree, picture zebra", "c is coin", "x is 5",
+];
+
+fn world_statement(rng: &mut Rng, out: &mut String, indent: &str, in_event: bool) {
+    let mover = |rng: &mut Rng| rng.pick(&["hero", "slime", "coin", "tree", "ghost"]);
+    let line = match rng.below(16) {
+        0 => format!("{} moves with {} keys", mover(rng), rng.pick(&["arrow", "wasd", "wasd", "arrow", "mouse"])),
+        1 => format!("{} chases {}", mover(rng), mover(rng)),
+        2 => format!("{} follows {}", mover(rng), mover(rng)),
+        3 => format!("{} wanders", mover(rng)),
+        4 => format!("{} stops", mover(rng)),
+        5 => format!("speed of {} = {}", mover(rng), rng.pick(&["1", "0", "-1", "50", "0.5", "n"])),
+        6 => format!("camera follows {}", mover(rng)),
+        7 => format!("add {} at {}, {}", rng.pick(&["coin", "slime", "tree", "hero", "dragon"]), rng.pick(&["1", "3", "0", "-2", "99", "2.5"]), rng.pick(&["1", "4", "0", "-1", "99"])),
+        8 if in_event => format!("remove that {}", rng.pick(&["coin", "slime", "hero"])),
+        9 if in_event => format!("print x of that {}", rng.pick(&["coin", "slime", "hero"])),
+        10 => format!("label = text \"Coins: 0\" on screen at {}, {}", rng.pick(&["1", "5", "0", "40"]), rng.pick(&["1", "3", "0"])),
+        11 => format!("icon = {} on screen at 2, 2", rng.pick(&["picture coin", "circle red", "square blue", "picture zebra"])),
+        12 => format!("print size of {}", mover(rng)),
+        13 => format!("move hero {} {}", rng.pick(&["left", "right", "up", "down"]), rng.pick(&["1", "100", "0.3"])),
+        8 | 9 | 14 => "n = n + 1".to_string(),
+        _ => "stop".to_string(),
+    };
+    out.push_str(indent);
+    out.push_str(&line);
+    out.push('\n');
+}
+
+fn world_source(rng: &mut Rng) -> String {
+    let mut src = String::new();
+    src.push_str("T is tree, solid\n~ is water, solid\nc is coin\n@ is hero, picture knight\ns is slime\n");
+    if rng.below(4) == 0 {
+        src.push_str(rng.pick(BROKEN_LEGEND_LINES));
+        src.push('\n');
+    }
+    if rng.below(6) == 0 {
+        src.push_str("ground grass\n");
+    }
+    src.push_str("n = 0\n");
+    if rng.below(12) != 0 {
+        src.push_str("world\n");
+        let width = 1 + rng.below(30);
+        for _ in 0..(1 + rng.below(20)) {
+            src.push_str("    ");
+            for _ in 0..width {
+                src.push_str(rng.pick(&["T", ".", "c", "@", "~", "s", "T", ".", ".", ".", " "]));
+            }
+            src.push('\n');
+        }
+    }
+    for _ in 0..rng.below(5) {
+        world_statement(&mut *rng, &mut src, "", false);
+    }
+    for _ in 0..rng.below(4) {
+        let head = match rng.below(6) {
+            0 => "when hero touches a coin".to_string(),
+            1 => "when a slime touches the hero".to_string(),
+            2 => "when hero touches a slime".to_string(),
+            3 => "when hero touches a tree".to_string(),
+            4 => "when right key".to_string(),
+            _ => "every 1 seconds".to_string(),
+        };
+        src.push_str(&head);
+        src.push('\n');
+        for _ in 0..(1 + rng.below(3)) {
+            world_statement(&mut *rng, &mut src, "    ", true);
+        }
+    }
+    src
+}
+
+#[test]
+fn random_world_programs_never_panic_the_driver() {
+    let mut rng = Rng(SEED ^ 0x0f0f_1234_5678_9abd);
+    let (mut compiled, mut with_world) = (0, 0);
+    for _ in 0..700 {
+        let src = world_source(&mut rng);
+        let program = match compile(&src) {
+            Ok(p) => p,
+            Err(e) if e.message == OUR_BUG => panic!("compile gave the bug message:\n{src}"),
+            Err(_) => continue,
+        };
+        compiled += 1;
+        with_world += usize::from(program.world.is_some());
+        let mut frame_rng = Rng(rng.next());
+        let mut randoms = Rng(rng.next());
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut game = Game::with_names(&program, AssetNames::builtin(), Box::new(move || (randoms.next() % 1000) as f64 / 1000.0));
+            for _ in 0..120 {
+                let mut keys_down = Vec::new();
+                for key in [Key::Left, Key::Right, Key::Up, Key::Down, Key::Letter('a'), Key::Letter('d')] {
+                    if frame_rng.below(3) == 0 {
+                        keys_down.push(key);
+                    }
+                }
+                let dt = frame_rng.below(250) as f64 / 1000.0;
+                let out = game.frame(&FrameInput { dt, keys_down, clicks: Vec::new() });
+                if let GameState::Failed(e) = &out.state {
+                    return if e.message == OUR_BUG { Err("the driver gave the bug message") } else { Ok(()) };
+                }
+            }
+            Ok(())
+        }));
+        match result {
+            Err(_) => panic!("a panic escaped the game driver:\n--- source ---\n{src}"),
+            Ok(Err(why)) => panic!("{why}:\n--- source ---\n{src}"),
+            Ok(Ok(())) => {}
+        }
+    }
+    println!("random_world_programs: compiled {compiled} of 700, {with_world} with a world");
+    assert!(compiled >= 100, "only {compiled} world programs compiled");
+    assert!(with_world >= 50, "only {with_world} had a world");
+}

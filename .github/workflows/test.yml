@@ -17,6 +17,8 @@ jobs:
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - name: Test
         run: cargo test --locked --workspace
+      - name: Stress test (200 chasers in a big world)
+        run: cargo test --release --locked -p monsoon --test stress -- --ignored
       - name: No audio libraries in the dependency tree
         shell: bash
         run: |
