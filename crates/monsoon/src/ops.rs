@@ -5,7 +5,7 @@ use crate::ast::KeySet;
 use crate::engine::{Behaviour, Colour, Engine, ShapeKind, Target, ThingId};
 use crate::moving::WanderState;
 use crate::errors::{
-    GROUP_EMPTY, GROUP_MANY, LIST_TOO_BIG, MonsoonError, NEEDS_TEXT, NO_COLOUR, PICTURE_ONLY, PICTURE_RUNTIME, SIZE_POSITIVE, SPEED_NEGATIVE,
+    GROUP_EMPTY, GROUP_MANY, GROUP_NOT_HERE, LIST_TOO_BIG, MonsoonError, NEEDS_TEXT, NO_COLOUR, PICTURE_ONLY, PICTURE_RUNTIME, SIZE_POSITIVE, SPEED_NEGATIVE,
     TEXT_ONLY, TEXT_TOO_LONG, TOO_BIG,
 };
 use crate::value::{List, Value, format_value, same, shown_len, tidy_number};
@@ -394,7 +394,8 @@ fn not_a_shape<T>(word: &str, v: &Value, line: usize) -> Res<T> {
 }
 
 /// The shape a value is, or the message for a value that isn't one or was removed.
-/// A group with one thing in it is that thing; a group with more or none is an error.
+/// A group with one thing in the current area is that thing; a group with more or none is an
+/// error.
 fn shape_of(word: &str, v: &Value, stage: &Engine, line: usize) -> Res<ThingId> {
     match v {
         Value::Thing(t) => {
@@ -407,6 +408,7 @@ fn shape_of(word: &str, v: &Value, stage: &Engine, line: usize) -> Res<ThingId> 
             let members = stage.members(g.id);
             match members.len() {
                 1 => Ok(members[0]),
+                0 if !stage.all_members(g.id).is_empty() => fail(line, GROUP_NOT_HERE.replace("{name}", &g.name)),
                 0 => fail(line, GROUP_EMPTY.replace("{name}", &g.name)),
                 n => fail(
                     line,
@@ -612,7 +614,12 @@ pub fn set_prop(stage: &mut Engine, prop: Prop, thing: &Value, value: &Value, li
         stage.set_group_speed(g.id, speed);
         return Ok(());
     }
-    for id in shapes_of(prop_word(prop), thing, stage, line)? {
+    // A group's size, colour, text and picture change in every area; its place only here.
+    let ids = match thing {
+        Value::Group(g) if !matches!(prop, Prop::X | Prop::Y) => stage.all_members(g.id),
+        _ => shapes_of(prop_word(prop), thing, stage, line)?,
+    };
+    for id in ids {
         set_prop_of(stage, id, prop, value, line)?;
     }
     Ok(())

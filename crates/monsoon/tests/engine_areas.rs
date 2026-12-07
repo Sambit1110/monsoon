@@ -297,6 +297,53 @@ area cave
     assert_eq!(out.printed, ["6"]);
 }
 
+const COINS: &str = "area village
+    TTTTTTTT
+    T@c...1T
+    TTTTTTTT
+area cave
+    RRRRRRR
+    R1.c.cR
+    RRRRRRR
+";
+
+/// Every coin, in the order made: the village coin, then the two cave coins.
+fn coins(e: &Engine) -> Vec<ThingId> {
+    let coin = group(e, "coin");
+    (0..).map(ThingId).filter(|&t| e.thing(t).group == Some(coin)).take(3).collect()
+}
+
+#[test]
+fn group_looks_set_at_the_top_reach_every_area() {
+    let p = build(&format!("hero moves with arrow keys\nsize of coin = 0.5\npicture of coin = \"heart\"\n{COINS}"));
+    let g = start(&p);
+    let e = g.engine();
+    let heart = e.names().picture("heart");
+    for c in coins(e) {
+        assert_eq!((e.thing(c).area, e.thing(c).size, e.thing(c).picture), (e.thing(c).area, 0.5, heart));
+    }
+    assert_eq!(e.thing(coins(e)[2]).area, CAVE);
+}
+
+#[test]
+fn moving_a_group_leaves_other_areas_alone() {
+    let p = build(&format!("hero moves with arrow keys\nmove coin left 10\n{COINS}"));
+    let g = start(&p);
+    let e = g.engine();
+    let at: Vec<(f64, f64)> = coins(e).into_iter().map(|c| pos(e, c)).collect();
+    // The village coin stops at the tree; the cave coins stay where they are.
+    assert_eq!(at, [(2.0, 2.0), (4.0, 2.0), (6.0, 2.0)]);
+}
+
+#[test]
+fn reading_a_group_that_is_only_in_another_area() {
+    let p = build(&format!("hero moves with arrow keys\nprint x of slime\n{}", COINS.replace("R1.c.cR", "R1.cscR")));
+    let mut g = Game::new(&p, Box::new(|| 0.0));
+    let out = g.frame(&FrameInput { dt: 0.0, keys_down: vec![], clicks: vec![] });
+    let GameState::Failed(e) = out.state else { panic!("should fail: {:?}", out.state) };
+    assert_eq!((e.line, e.message.as_str()), (9, "There are no slime things in this area."));
+}
+
 #[test]
 fn things_made_in_code_join_this_area() {
     let p = build(

@@ -135,3 +135,5 @@ pub const CAMERA_SHAPE: &str = "A `camera` line looks like `camera follows hero`
 pub const ON_SCREEN: &str = "`on` is used as `on screen`, like `label = text \"Coins: 0\" on screen at 1, 1`.";
 pub const GROUP_MANY: &str = "{name} has {n} things in it. Inside a `when` block, use `that {name}`.";
 pub const GROUP_EMPTY: &str = "There are no {name} things left in the game.";
+/// A group with no things in the current area, but some in another.
+pub const GROUP_NOT_HERE: &str = "There are no {name} things in this area.";

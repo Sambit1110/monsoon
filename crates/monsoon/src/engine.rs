@@ -632,7 +632,7 @@ impl Engine {
     }
 
     /// The things of a group in every area that are not removed, in the order made.
-    fn all_members(&self, group: GroupId) -> Vec<ThingId> {
+    pub fn all_members(&self, group: GroupId) -> Vec<ThingId> {
         self.groups[group.0 as usize].members.iter().copied().filter(|&m| !self.thing(m).removed).collect()
     }
 
