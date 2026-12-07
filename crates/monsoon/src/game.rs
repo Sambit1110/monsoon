@@ -9,8 +9,8 @@ use crate::bytecode::{Other, Program, Trigger, World};
 use crate::engine::{AreaId, DrawItem, Engine, GroupId, SoundCmd, ThingId};
 use crate::errors::{MonsoonError, format_error};
 use crate::host::Host;
-use crate::talk::{Talk, can_talk};
-use crate::value::{Group, Value};
+use crate::talk::{Talk, TalkDone, can_talk};
+use crate::value::{Group, Value, format_value};
 use std::collections::HashSet;
 use crate::vm::{TaskId, Step, Vm};
 
@@ -99,6 +99,8 @@ struct Run {
     wake: f64,
     /// The task step it last ran in, so a step taken up again after a box closes skips it.
     ran: u64,
+    /// The text of its last `say`, which its next `choose` shows.
+    said: Option<String>,
 }
 
 /// What the driver remembers about one event block.
@@ -158,6 +160,8 @@ pub struct Game<'p> {
     frozen: Option<(Vec<DrawItem>, GameState)>,
     /// The speech box.
     talk: Talk,
+    /// The run whose `choose` is up, and the values its buttons stand for.
+    choice: Option<(TaskId, Vec<Value>)>,
     /// Counts the task steps that game time moved on for (a step finished after a box closes
     /// keeps its number).
     step: u64,
@@ -185,7 +189,7 @@ impl<'p> Game<'p> {
             engine,
             random,
             clock: 0.0,
-            runs: vec![Run { id: 0, event: None, wake: 0.0, ran: 0 }],
+            runs: vec![Run { id: 0, event: None, wake: 0.0, ran: 0, said: None }],
             events_started: false,
             events: program
                 .events
@@ -197,6 +201,7 @@ impl<'p> Game<'p> {
             frozen: None,
             talk: Talk::new(),
             step: 0,
+            choice: None,
             swallowed: Vec::new(),
             space_before: false,
         }
@@ -229,7 +234,12 @@ impl<'p> Game<'p> {
         let mut dt = 0.0;
         let mut ended = None;
         if self.talk.is_up() {
-            if self.talk.input(&input.keys_down, &input.clicks).is_some() {
+            if let Some(done) = self.talk.input(&input.keys_down, &input.clicks) {
+                if let (TalkDone::Chose(i), Some((id, values))) = (done, self.choice.take())
+                    && let Some(v) = values.get(i)
+                {
+                    self.vm.give_choice(id, v.clone());
+                }
                 self.swallowed = input.keys_down.clone();
                 ended = self.run_all(&mut printed, &input.keys_down);
             }
@@ -382,7 +392,7 @@ impl<'p> Game<'p> {
         }
         let id = self.vm.start_event(i, [None, None]);
         self.events[i].running = Some(id);
-        self.runs.push(Run { id, event: Some(i), wake: self.clock, ran: 0 });
+        self.runs.push(Run { id, event: Some(i), wake: self.clock, ran: 0, said: None });
     }
 
     /// Starts a run of event `i` about this pair, unless that pair's last run is still going.
@@ -392,7 +402,7 @@ impl<'p> Game<'p> {
         }
         let id = self.vm.start_event(i, [Some(pair.0), pair.1]);
         self.events[i].pair_runs.push((pair, id));
-        self.runs.push(Run { id, event: Some(i), wake: self.clock, ran: 0 });
+        self.runs.push(Run { id, event: Some(i), wake: self.clock, ran: 0, said: None });
     }
 
     /// The things a global stands for: the shape it holds, or every member of the group it holds.
@@ -432,11 +442,16 @@ impl<'p> Game<'p> {
             }
             match step {
                 Step::Say(text) => {
-                    let name = event.and_then(|e| match &self.program.events[e].trigger {
-                        Trigger::TalksTo { speaker, .. } => Some(speaker.clone()),
-                        _ => None,
-                    });
+                    let name = self.speaker(event);
+                    self.runs[i].said = Some(text.clone());
                     self.talk.say(name, text, keys_down);
+                    return None;
+                }
+                Step::Choose(values) => {
+                    let name = self.speaker(event);
+                    let options = values.iter().map(format_value).collect();
+                    self.talk.choose(name, self.runs[i].said.clone(), options, keys_down);
+                    self.choice = Some((id, values));
                     return None;
                 }
                 Step::Wait(seconds) => self.runs[i].wake = self.clock + seconds,
@@ -467,6 +482,14 @@ impl<'p> Game<'p> {
             i += 1;
         }
         None
+    }
+
+    /// The name a box shows for a run of this event: the one a `talks to` block talks to.
+    fn speaker(&self, event: Option<usize>) -> Option<String> {
+        event.and_then(|e| match &self.program.events[e].trigger {
+            Trigger::TalksTo { speaker, .. } => Some(speaker.clone()),
+            _ => None,
+        })
     }
 
     /// Starts each `enters` event for the arrivals since the last call: when its subject stands

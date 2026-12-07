@@ -222,6 +222,8 @@ pub enum DrawItem {
     Messages(Vec<String>),
     /// The speech box: who is talking (if anyone is named) and what they say.
     Speech { name: Option<String>, text: String },
+    /// The choice box: the speech box with a button for each choice; `selected` is the lit one.
+    Choices { name: Option<String>, text: Option<String>, options: Vec<String>, selected: usize },
     ErrorBox(String),
     Banner(String),
 }

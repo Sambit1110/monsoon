@@ -9,7 +9,7 @@ use crate::bytecode::{FileKind, FileUse};
 use crate::errors::{
     ADD_GROUP_ONLY, AREA_AND_WORLD, AREA_TWICE, AREA_UNKNOWN, AREA_UNKNOWN_HINT, AREAS_NONE, ASK_IN_GAME, DOOR_ALONE, DOOR_MANY, EVENT_NESTED, EVENT_SUBJECT, GAMES_ONLY, GROUP_SET, LEGEND_CHAR, LEGEND_MISSING,
     LEGEND_NEEDS_PICTURE, LEGEND_NO_MAP, LEGEND_TWICE, MUSIC_NONE, MonsoonError, THAT_NOT_GROUP, THAT_OUTSIDE, PICTURE_TYPE, PICTURE_QUOTED, PICTURE_NEEDS_QUOTES, SOUND_QUOTED,
-    PICTURE_UNKNOWN, PICTURE_UNKNOWN_HINT, SAY_IN_TEXT, SOUND_TYPE, SOUND_UNKNOWN, SOUND_UNKNOWN_HINT,
+    CHOOSE_IN_TEXT, PICTURE_UNKNOWN, PICTURE_UNKNOWN_HINT, SAY_IN_TEXT, SOUND_TYPE, SOUND_UNKNOWN, SOUND_UNKNOWN_HINT,
 };
 use crate::suggest::{closest_word, edit_distance};
 
@@ -197,6 +197,11 @@ pub fn check(program: Program, source: &str) -> Result<CheckedProgram, MonsoonEr
     {
         return Err(MonsoonError::new(line, SAY_IN_TEXT));
     }
+    if !found.game
+        && let Some(line) = found.choose
+    {
+        return Err(MonsoonError::new(line, CHOOSE_IN_TEXT));
+    }
     Ok(CheckedProgram {
         body,
         words: c.words,
@@ -219,6 +224,8 @@ struct Scan {
     group_word: Option<(usize, &'static str)>,
     /// The line of the first `say`.
     say: Option<usize>,
+    /// The line of the first `choose`.
+    choose: Option<usize>,
     files: Vec<FileUse>,
 }
 
@@ -388,6 +395,12 @@ fn scan_expr(e: &Expr, f: &mut Scan) {
         ExprKind::Ask(v) => {
             f.ask.get_or_insert(e.line);
             scan_expr(v, f);
+        }
+        ExprKind::Choose(items) => {
+            f.choose.get_or_insert(e.line);
+            for i in items {
+                scan_expr(i, f);
+            }
         }
         ExprKind::Random { from, to } => {
             scan_expr(from, f);
@@ -945,7 +958,7 @@ impl Checker {
                 self.expr(index, scope)?;
                 self.expr(list, scope)?;
             }
-            ExprKind::ListLit(items) => {
+            ExprKind::Choose(items) | ExprKind::ListLit(items) => {
                 for i in items.iter_mut() {
                     self.expr(i, scope)?;
                 }

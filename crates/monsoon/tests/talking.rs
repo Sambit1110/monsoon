@@ -5,7 +5,10 @@ use monsoon::{
     bytecode::Program,
     compile::compile,
     engine::{DrawItem, Facing, GroupId, ThingId},
-    errors::{SAY_IN_TEXT, SAY_WHAT, TALKS_SHAPE},
+    errors::{
+        CHOOSE_FEW, CHOOSE_IN_TEXT, CHOOSE_LIST_SIZE, CHOOSE_MANY, CHOOSE_WHERE, SAY_IN_TEXT, SAY_WHAT, TALKS_SHAPE,
+    },
+    talk::choice_button,
     game::{FrameInput, FrameOutput, Game, GameState},
 };
 
@@ -360,4 +363,213 @@ fn a_talk_starts_with_an_article_too() {
     frame(&mut g, &[Key::Right]);
     frame(&mut g, &[]);
     assert_eq!(speech(&frame(&mut g, &[Key::Space])), said(Some("villager"), "Hi"));
+}
+
+/// The choice box in a frame's draw list: (name, text, options, selected).
+type Choices = (Option<String>, Option<String>, Vec<String>, usize);
+
+fn choices(out: &FrameOutput) -> Option<Choices> {
+    out.draw.iter().find_map(|d| match d {
+        DrawItem::Choices { name, text, options, selected } => {
+            Some((name.clone(), text.clone(), options.clone(), *selected))
+        }
+        _ => None,
+    })
+}
+
+fn picked(g: &mut Game) -> FrameOutput {
+    frame(g, &[Key::Space])
+}
+
+/// A game where talking to the old man puts up `block`'s choice box (hero faces right).
+fn choosing(block: &str) -> Program {
+    build(&talk_src(OLD_MAN, &format!("when hero talks to old_man\n{block}")))
+}
+
+/// Opens the box: turn right, let go, press space.
+fn open_box(g: &mut Game) -> FrameOutput {
+    frame(g, &[Key::Right]);
+    frame(g, &[]);
+    frame(g, &[Key::Space])
+}
+
+const SWORD: &str = "    answer = choose \"Give me a sword\", \"Bye\"\n    print answer\n";
+
+#[test]
+fn choose_gives_back_the_picked_text() {
+    let p = choosing(SWORD);
+    let mut g = start(&p);
+    let up = open_box(&mut g);
+    let (name, text, options, selected) = choices(&up).expect("a choice box");
+    assert_eq!((name.as_deref(), text, selected), (Some("old man"), None, 0));
+    assert_eq!(options, vec!["Give me a sword".to_string(), "Bye".to_string()]);
+    frame(&mut g, &[]);
+    assert_eq!(choices(&frame(&mut g, &[Key::Down])).unwrap().3, 1);
+    frame(&mut g, &[]);
+    let done = picked(&mut g);
+    assert!(choices(&done).is_none());
+    assert_eq!(done.printed, vec!["Bye".to_string()]);
+}
+
+#[test]
+fn space_that_opens_a_choice_box_does_not_pick() {
+    let p = choosing(SWORD);
+    let mut g = start(&p);
+    open_box(&mut g);
+    for _ in 0..5 {
+        assert!(choices(&frame(&mut g, &[Key::Space])).is_some());
+    }
+    // Space released and pressed again picks the first one.
+    frame(&mut g, &[]);
+    assert_eq!(picked(&mut g).printed, vec!["Give me a sword".to_string()]);
+}
+
+#[test]
+fn choose_keeps_the_last_said_text() {
+    let p = choosing("    say \"Hi\"\n    say \"The cave is dangerous.\"\n    answer = choose \"Go on\", \"Stay\"\n");
+    let mut g = start(&p);
+    let up = open_box(&mut g);
+    assert_eq!(speech(&up), said(Some("old man"), "Hi"));
+    frame(&mut g, &[]);
+    assert_eq!(speech(&picked(&mut g)), said(Some("old man"), "The cave is dangerous."));
+    frame(&mut g, &[]);
+    let (name, text, options, _) = choices(&picked(&mut g)).expect("a choice box");
+    assert_eq!(name.as_deref(), Some("old man"));
+    assert_eq!(text.as_deref(), Some("The cave is dangerous."));
+    assert_eq!(options.len(), 2);
+}
+
+#[test]
+fn selection_does_not_wrap() {
+    let p = choosing("    answer = choose \"a\", \"b\", \"c\"\n    print answer\n");
+    let mut g = start(&p);
+    open_box(&mut g);
+    let selected = |g: &mut Game, k: &[Key]| choices(&frame(g, k)).unwrap().3;
+    assert_eq!(selected(&mut g, &[Key::Up]), 0);
+    frame(&mut g, &[]);
+    // Holding down for 30 frames moves only once.
+    for _ in 0..30 {
+        assert_eq!(selected(&mut g, &[Key::Down]), 1);
+    }
+    frame(&mut g, &[]);
+    assert_eq!(selected(&mut g, &[Key::Down]), 2);
+    frame(&mut g, &[]);
+    assert_eq!(selected(&mut g, &[Key::Down]), 2);
+    frame(&mut g, &[]);
+    assert_eq!(picked(&mut g).printed, vec!["c".to_string()]);
+}
+
+#[test]
+fn up_goes_back_one() {
+    let p = choosing("    answer = choose \"a\", \"b\", \"c\"\n    print answer\n");
+    let mut g = start(&p);
+    open_box(&mut g);
+    for k in [Key::Down, Key::Down, Key::Up] {
+        frame(&mut g, &[]);
+        frame(&mut g, &[k]);
+    }
+    frame(&mut g, &[]);
+    assert_eq!(picked(&mut g).printed, vec!["b".to_string()]);
+}
+
+#[test]
+fn clicking_a_button_picks_it() {
+    let p = choosing("    answer = choose \"a\", \"b\", \"c\"\n    print answer\n");
+    let mut g = start(&p);
+    open_box(&mut g);
+    let click_at = |g: &mut Game, x: f64, y: f64| {
+        g.frame(&FrameInput { dt: DT, keys_down: vec![], clicks: vec![(x, y)] })
+    };
+    // A click outside every button does nothing.
+    assert!(choices(&click_at(&mut g, 20.0, 20.0)).is_some());
+    let (bx, by, bw, bh) = choice_button(1, 3);
+    let out = click_at(&mut g, bx + bw / 2.0, by + bh / 2.0);
+    assert!(choices(&out).is_none());
+    assert_eq!(out.printed, vec!["b".to_string()]);
+}
+
+#[test]
+fn choose_from_a_list() {
+    let p = choosing("    answer = choose list 1, 2, 3\n    print answer + 1\n");
+    let mut g = start(&p);
+    let up = open_box(&mut g);
+    assert_eq!(choices(&up).unwrap().2, vec!["1".to_string(), "2".to_string(), "3".to_string()]);
+    for _ in 0..2 {
+        frame(&mut g, &[]);
+        frame(&mut g, &[Key::Down]);
+    }
+    frame(&mut g, &[]);
+    // The number stays a number: 3 + 1.
+    assert_eq!(picked(&mut g).printed, vec!["4".to_string()]);
+}
+
+#[test]
+fn the_game_freezes_while_choosing() {
+    let rows = "    TTTTTTTTTTTT\n    T@o.......sT\n    TTTTTTTTTTTT\n";
+    let rest = "slime chases hero\nforever\n    wait 1 second\n    print \"tick\"\nwhen hero talks to old_man\n    answer = choose \"a\", \"b\"\n    print answer\n";
+    let p = build(&talk_src(rows, rest));
+    let mut g = start(&p);
+    let slime = first_of(&g, "slime");
+    frame(&mut g, &[Key::Right]);
+    frame(&mut g, &[]);
+    let up = frame(&mut g, &[Key::Space]);
+    assert!(choices(&up).is_some());
+    let frozen_at = pos(&g, slime);
+    for _ in 0..48 {
+        let out = frame(&mut g, &[]);
+        assert!(out.printed.is_empty());
+        assert_eq!(out.draw, up.draw);
+        assert_eq!(pos(&g, slime), frozen_at);
+    }
+    let out = picked(&mut g);
+    assert_eq!(out.printed, vec!["a".to_string()]);
+    assert_eq!(pos(&g, slime), frozen_at);
+}
+
+#[test]
+fn choose_messages() {
+    let game = "hero = square\n";
+    assert_eq!(err(&format!("{game}answer = choose \"Yes\"\n")), (2, CHOOSE_FEW.into()));
+    assert_eq!(
+        err(&format!("{game}answer = choose 1, 2, 3, 4, 5, 6, 7\n")),
+        (2, CHOOSE_MANY.into())
+    );
+    assert!(compile(&format!("{game}answer = choose 1, 2, 3, 4, 5, 6\n")).is_ok());
+    assert_eq!(err(&format!("{game}print choose \"a\", \"b\"\n")), (2, CHOOSE_WHERE.into()));
+    assert_eq!(err(&format!("{game}choose \"a\", \"b\"\n")), (2, CHOOSE_WHERE.into()));
+    assert_eq!(err("answer = choose \"a\", \"b\"\n"), (1, CHOOSE_IN_TEXT.into()));
+    assert_eq!(CHOOSE_IN_TEXT, "`choose` works in games. In a text program, use `ask`.");
+    assert_eq!(
+        CHOOSE_WHERE,
+        "`choose` goes on the right of `=`, like `answer = choose \"Yes\", \"No\"`."
+    );
+    assert_eq!(
+        CHOOSE_FEW,
+        "`choose` needs at least 2 choices, like `choose \"Yes\", \"No\"`, or a list of them."
+    );
+    assert_eq!(CHOOSE_MANY, "`choose` can show at most 6 choices.");
+    assert_eq!(CHOOSE_LIST_SIZE, "`choose` needs 2 to 6 choices, but the list has {n}.");
+}
+
+fn run_error(src: &str) -> (usize, String) {
+    let p = build(src);
+    let mut g = Game::new(&p, Box::new(|| 0.0));
+    let out = g.frame(&FrameInput { dt: 0.0, keys_down: vec![], clicks: vec![] });
+    match out.state {
+        GameState::Failed(e) => (e.line, e.message),
+        other => panic!("expected a runtime error, got {other:?}"),
+    }
+}
+
+#[test]
+fn choose_runtime_errors() {
+    assert_eq!(
+        run_error("hero = square\nanswer = choose list 1\n"),
+        (2, "`choose` needs 2 to 6 choices, but the list has 1.".to_string())
+    );
+    assert_eq!(
+        run_error("hero = square\nanswer = choose list 1, 2, 3, 4, 5, 6, 7\n"),
+        (2, "`choose` needs 2 to 6 choices, but the list has 7.".to_string())
+    );
+    assert_eq!(run_error("hero = square\nx = 5\nanswer = choose x\n"), (3, CHOOSE_FEW.to_string()));
 }

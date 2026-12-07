@@ -5,7 +5,7 @@ use crate::ast::*;
 use crate::engine::ShapeKind;
 use crate::errors::{
     ADD_GROUP_ONLY, CAMERA_SHAPE, COLOUR_UNKNOWN, ENTERS_SHAPE, EVENT_NESTED, GO_SHAPE, EVERY_NUMBER, EVERY_POSITIVE, GROUND_WHAT, HIDE_NOT_YET, ON_SCREEN,
-    KEY_NAMES, LEGEND_KEYWORD, LEGEND_SHAPE, MOVES_WITH, MonsoonError, PICTURE_COLOUR, PICTURE_WHAT, PLAY_WHAT, SAY_WHAT, TALKS_SHAPE, TOO_BIG,
+    KEY_NAMES, LEGEND_KEYWORD, LEGEND_SHAPE, MOVES_WITH, MonsoonError, PICTURE_COLOUR, PICTURE_WHAT, PLAY_WHAT, SAY_WHAT, CHOOSE_FEW, CHOOSE_MANY, CHOOSE_WHERE, TALKS_SHAPE, TOO_BIG,
     THAT_NOT_GROUP, WHEN_SHAPE,
 };
 use crate::habits::{else_line, is_other_else_word};
@@ -389,6 +389,7 @@ impl Parser<'_> {
                 self.next();
                 StmtKind::Print(self.expr()?)
             }
+            "choose" => return Err(MonsoonError::new(line, CHOOSE_WHERE)),
             "say" => {
                 self.next();
                 if self.at_line_end() {
@@ -767,10 +768,12 @@ impl Parser<'_> {
                     format!("{} = 0", t.value),
                 ));
             }
-            StmtKind::Assign {
-                name: t.value,
-                value: self.expr()?,
-            }
+            let value = if self.peek().kind == TokenKind::Word && self.peek().value == "choose" {
+                self.choose()?
+            } else {
+                self.expr()?
+            };
+            StmtKind::Assign { name: t.value, value }
         } else if self.at_behaviour_word() {
             let thing = Expr { line, kind: ExprKind::Name(t.value) };
             let behaviour = self.behaviour(line)?;
@@ -988,6 +991,26 @@ impl Parser<'_> {
             line,
             kind: StmtKind::Define { name, params, body },
         })
+    }
+
+    /// `choose "Yes", "No"`, as the whole right side of a `=` line.
+    fn choose(&mut self) -> PResult<Expr> {
+        let line = self.peek().line;
+        self.next();
+        if self.at_line_end() {
+            return Err(MonsoonError::new(line, CHOOSE_FEW));
+        }
+        self.deeper()?;
+        let (items, d) = self.comma_list_d()?;
+        self.shallower(1);
+        let literal = |e: &Expr| matches!(e.kind, ExprKind::Num(_) | ExprKind::Text(_) | ExprKind::Bool(_));
+        if items.len() == 1 && literal(&items[0]) {
+            return Err(MonsoonError::new(line, CHOOSE_FEW));
+        }
+        if items.len() > 6 {
+            return Err(MonsoonError::new(line, CHOOSE_MANY));
+        }
+        Ok(self.node(line, ExprKind::Choose(items), d + 1)?.0)
     }
 
     fn comma_list(&mut self) -> PResult<Vec<Expr>> {
@@ -1269,6 +1292,7 @@ impl Parser<'_> {
                 self.next();
                 (ExprKind::That(name.value), 0)
             }
+            "choose" => return Err(MonsoonError::new(line, CHOOSE_WHERE)),
             "ask" => {
                 self.next();
                 self.deeper()?;

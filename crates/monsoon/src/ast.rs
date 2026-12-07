@@ -60,6 +60,8 @@ pub enum ExprKind {
     },
     Not(Box<Expr>),
     Ask(Box<Expr>),
+    /// `choose "Yes", "No"`: shows the choices in a box and gives back the one picked.
+    Choose(Vec<Expr>),
     Random {
         from: Box<Expr>,
         to: Box<Expr>,

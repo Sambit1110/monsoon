@@ -8,7 +8,7 @@ use crate::ast::Key;
 use crate::engine::{Colour, DrawItem, SoundCmd, COLUMNS, MAX_SOUNDS, ROWS, TILE};
 use crate::errors::{NO_WINDOW, WORKER_PANIC};
 use crate::game::{FixedStep, FrameInput, FrameOutput, GameState, STEPS_PER_SECOND};
-use crate::talk::SPEECH_BOX;
+use crate::talk::{SPEECH_BOX, choice_button};
 use crate::terminal::write_stderr;
 use macroquad::prelude::*;
 use std::cell::Cell;
@@ -120,6 +120,32 @@ fn speech_box(name: Option<&str>, text: &str, lb: &Letterbox) {
     }
     for (i, line) in lines.iter().enumerate() {
         draw_text(line, x + pad, baseline + line_h * i as f32, font_size as f32, WHITE);
+    }
+}
+
+/// The choice box: the speech box with the said text (if any), then a button for each choice at
+/// `choice_button`. The selected button has a brighter fill and a yellow border.
+fn choice_box(name: Option<&str>, text: Option<&str>, options: &[String], selected: usize, lb: &Letterbox) {
+    speech_box(name, text.unwrap_or(""), lb);
+    let s = lb.scale;
+    let font_size = (16.0 * s).round().max(1.0);
+    for (i, option) in options.iter().enumerate() {
+        let (bx, by, bw, bh) = choice_button(i, options.len());
+        let (x, y, w, h) = (lb.left + bx as f32 * s, lb.top + by as f32 * s, bw as f32 * s, bh as f32 * s);
+        let lit = i == selected;
+        let fill = if lit { Color::from_rgba(70, 70, 120, 255) } else { Color::from_rgba(30, 30, 45, 240) };
+        draw_rectangle(x, y, w, h, fill);
+        let border = if lit { YELLOW } else { Color::from_rgba(230, 230, 230, 255) };
+        draw_rectangle_lines(x, y, w, h, 2.0 * s, border);
+        let mut shown = option.clone();
+        let max_w = w - 16.0 * s;
+        if measure_text(&shown, None, font_size as u16, 1.0).width > max_w {
+            while !shown.is_empty() && measure_text(&format!("{shown}…"), None, font_size as u16, 1.0).width > max_w {
+                shown.pop();
+            }
+            shown.push('…');
+        }
+        draw_text(&shown, x + 8.0 * s, y + 19.0 * s, font_size, WHITE);
     }
 }
 
@@ -324,6 +350,9 @@ pub fn render(items: &[DrawItem], lb: &Letterbox, textures: &[Texture2D]) {
                 }
             }
             DrawItem::Speech { name, text } => speech_box(name.as_deref(), text, lb),
+            DrawItem::Choices { name, text, options, selected } => {
+                choice_box(name.as_deref(), text.as_deref(), options, *selected, lb)
+            }
             DrawItem::ErrorBox(text) | DrawItem::Banner(text) => message_box(text, lb),
         }
     }

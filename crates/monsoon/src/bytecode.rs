@@ -115,6 +115,9 @@ pub enum Op {
     GoTo(u32),
     /// `say`: pops the value and shows it in the speech box, pausing the task until it closes.
     Say,
+    /// `choose`: pops this many values (one list, or 2 to 6 choices), shows them in a choice box,
+    /// pausing the task until one is picked; pushes the picked value.
+    Choose(u8),
     /// Pops y, x, size; the constant is the picture's name or file; pushes the picture.
     MakePicture(u32, bool),
     /// `play sound`: the constant is the sound's name or file.
@@ -916,6 +919,12 @@ impl<'a> Compiler<'a> {
                 self.expr(v);
                 self.emit(Op::Length, line);
             }
+            ExprKind::Choose(items) => {
+                for i in items {
+                    self.expr(i);
+                }
+                self.emit(Op::Choose(items.len() as u8), line);
+            }
             ExprKind::ListLit(items) => {
                 for i in items {
                     self.expr(i);
@@ -1113,6 +1122,7 @@ fn op_text(program: &Program, chunk: &Chunk, op: &Op) -> String {
         Op::Ground(c) => format!("ground {}", constant_text(chunk, *c)),
         Op::GoTo(a) => format!("go to area {a}"),
         Op::Say => "say".into(),
+        Op::Choose(n) => format!("choose {n}"),
         Op::MakePicture(c, on) => format!("make picture {}{}", constant_text(chunk, *c), if *on { " on screen" } else { "" }),
         Op::PlaySound(c) => format!("play sound {}", constant_text(chunk, *c)),
         Op::PlayMusic(c) => format!("play music {}", constant_text(chunk, *c)),
