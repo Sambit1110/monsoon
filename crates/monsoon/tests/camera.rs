@@ -253,19 +253,19 @@ fn on_screen_things_are_not_kept_inside_a_small_world() {
 #[test]
 fn on_screen_labels_stay_in_a_world_short_on_one_axis() {
     // 60 x 5 with the camera following: it scrolls along x only, and the label does not move.
-    let extra = "hero moves with arrow keys\nspeed of hero = 20\nlabel = text \"Score\" on screen at 20, 12\n";
+    let extra = "hero moves with arrow keys\nspeed of hero = 20\nlabel = text \"Score\" on screen at 18, 12\n";
     let p = build(&world_with_hero(60, 5, 2, 2, extra));
     let (mut g, out) = first_frame(&p);
     let label = |g: &Game| {
         let t = g.engine().thing(ThingId(1));
         (t.x, t.y)
     };
-    assert_eq!(label(&g), (20.0, 12.0));
+    assert_eq!(label(&g), (18.0, 12.0));
     let before = out.draw.iter().find(|i| matches!(i, DrawItem::Text { .. })).cloned().expect("label drawn");
     let out = walk_right(&mut g, 60);
     let (cx, cy) = g.engine().camera();
     assert!(cx > 0.0 && cy == 0.0, "{cx} {cy}");
-    assert_eq!(label(&g), (20.0, 12.0));
+    assert_eq!(label(&g), (18.0, 12.0));
     assert_eq!(out.draw.iter().find(|i| matches!(i, DrawItem::Text { .. })).cloned(), Some(before));
 }
 
@@ -282,4 +282,23 @@ fn on_screen_circles_squares_and_pictures_keep_their_place() {
     assert_eq!(at(1), (16.0, 13.0));
     assert_eq!(at(2), (18.0, 12.0));
     assert_eq!(at(3), (15.0, 14.0));
+}
+
+#[test]
+fn on_screen_things_are_kept_inside_the_screen() {
+    let src = "@ is hero, picture knight\nworld\n    @.........\n    ..........\n    ..........\nb = square blue on screen at 25, 20\n";
+    let p = build(src);
+    let (mut g, _) = first_frame(&p);
+    let t = g.engine().thing(ThingId(1));
+    assert_eq!((t.x, t.y), (20.0, 15.0));
+    // Jumping and moving keep it on the screen too.
+    let big = "@ is hero, picture knight\nworld\n    @.........\n    ..........\n    ..........\nb = square blue on screen at 5, 5\nmove b to 30, 30\n";
+    let p = build(big);
+    g = first_frame(&p).0;
+    let t = g.engine().thing(ThingId(1));
+    assert_eq!((t.x, t.y), (20.0, 15.0));
+    let moved = "@ is hero, picture knight\nworld\n    @.........\nb = square blue on screen at 19, 5\nmove b right 9\n";
+    let p = build(moved);
+    let t = first_frame(&p).0.engine().thing(ThingId(1)).x;
+    assert_eq!(t, 20.0);
 }

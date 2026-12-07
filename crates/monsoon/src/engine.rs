@@ -330,11 +330,10 @@ impl Engine {
             label: None,
         };
         // Placed exactly, then kept inside the world's edges (made is not moved). A thing on the
-        // screen is not in the world, so it keeps the place it was given.
-        if !on_screen {
-            let (hw, hh) = thing.half_extent();
-            (thing.x, thing.y) = keep_inside(Box2 { x, y, hw, hh }, self.world_size());
-        }
+        // screen is kept inside the screen instead.
+        let (hw, hh) = thing.half_extent();
+        let bounds = if on_screen { (COLUMNS, ROWS) } else { self.world_size() };
+        (thing.x, thing.y) = keep_inside(Box2 { x, y, hw, hh }, bounds);
         self.things.push(thing);
         self.cells.push(None);
         ThingId((self.things.len() - 1) as u32)
@@ -526,6 +525,8 @@ impl Engine {
         if self.thing(id).on_screen {
             let t = self.thing(id);
             let (x, y) = (t.x + dx, t.y + dy);
+            let (hw, hh) = t.half_extent();
+            let (x, y) = keep_inside(Box2 { x, y, hw, hh }, (COLUMNS, ROWS));
             self.set_position(id, x, y);
             return;
         }
@@ -767,14 +768,11 @@ impl Engine {
         self.set_position(id, x, y);
     }
 
-    /// Places a thing exactly there, then keeps it inside the world's edges.
+    /// Places a thing exactly there, then keeps it inside the world's edges (the screen's, for a thing on the screen).
     pub fn jump(&mut self, id: ThingId, x: f64, y: f64) {
-        if self.thing(id).on_screen {
-            self.set_position(id, x, y);
-            return;
-        }
         let (hw, hh) = self.thing(id).half_extent();
-        let (x, y) = keep_inside(Box2 { x, y, hw, hh }, self.world_size());
+        let bounds = if self.thing(id).on_screen { (COLUMNS, ROWS) } else { self.world_size() };
+        let (x, y) = keep_inside(Box2 { x, y, hw, hh }, bounds);
         self.set_position(id, x, y);
     }
 

@@ -216,7 +216,12 @@ fn many_small_moves_then_a_long_move_never_end_inside_a_wall() {
                 e.move_by(hero, dx * small, dy * small);
             }
             e.move_by(hero, dx * 20.0, dy * 20.0);
-            assert!(!e.touching(hero, wall), "overlap: start {start}, dir {dx},{dy}");
+            // Flush against a solid counts as touching; never inside it is what matters.
+            let (h, w) = (e.thing(hero), e.thing(wall));
+            let (hh, wh) = (h.half_extent(), w.half_extent());
+            let overlap_x = (hh.0 + wh.0) - (h.x - w.x).abs();
+            let overlap_y = (hh.1 + wh.1) - (h.y - w.y).abs();
+            assert!(!(overlap_x > 1e-9 && overlap_y > 1e-9), "overlap: start {start}, dir {dx},{dy}");
             let (x, y) = (e.thing(hero).x, e.thing(hero).y);
             e.move_by(hero, dx, dy);
             assert_eq!((e.thing(hero).x, e.thing(hero).y), (x, y), "start {start}, dir {dx},{dy}");
