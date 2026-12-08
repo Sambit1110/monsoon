@@ -13,6 +13,7 @@ The pictures and sounds that ship inside Monsoon (in `crates/monsoon/assets/`) c
   coin, key, bow, arrow, bomb, bucket, beehive.
 - `water`, `heart` and `rock` were drawn in code for Monsoon, in the style of the Kenney packs.
   They are CC0 too.
+- The bigger copies in `docs/pictures/` are made from these pictures, so they are CC0 too.
 
 ## Sounds
 
