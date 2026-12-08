@@ -9,7 +9,6 @@ fn docs_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs")
 }
 
-#[allow(dead_code)]
 fn read_doc(rel: &str) -> String {
     let path = docs_dir().join(rel);
     std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("can't read docs/{rel}"))
@@ -64,5 +63,20 @@ fn docs_images_match_the_embedded_pictures() {
             file == scaled(&assets.pictures[i], DOCS_PICTURE_SCALE),
             "docs/pictures/{name}.png doesn't match the built-in picture. {REMAKE}"
         );
+    }
+}
+
+#[test]
+fn the_built_ins_page_shows_every_picture_and_sound() {
+    let page = read_doc("built-ins.md");
+    for name in BUILTIN_PICTURES {
+        assert!(page.contains(&format!("src=\"pictures/{name}.png\"")), "built-ins.md has no picture of `{name}`");
+        assert!(page.contains(&format!("<code>{name}</code>")), "built-ins.md doesn't name `{name}`");
+    }
+    for name in BUILTIN_SOUNDS {
+        assert!(page.contains(&format!("`{name}`")), "built-ins.md doesn't list the sound `{name}`");
+    }
+    for name in monsoon::tokens::COLOURS {
+        assert!(page.contains(&format!("`{name}`")), "built-ins.md doesn't list the colour `{name}`");
     }
 }
