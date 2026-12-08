@@ -2,7 +2,7 @@
 
 use crate::bytecode::{Chunk, Op, Program, Slot};
 use crate::engine::{SoundCmd, ThingId};
-use crate::errors::{MonsoonError, OUR_BUG, RUNAWAY};
+use crate::errors::{CHOOSE_FEW, CHOOSE_LIST_SIZE, MonsoonError, OUR_BUG, RUNAWAY};
 use crate::host::Host;
 use crate::ops;
 use crate::value::{List, Value, to_answer};
@@ -33,6 +33,10 @@ pub enum Step {
     SliceUsed,
     /// An event task reached the end of its block.
     EventDone,
+    /// The task says this in the speech box; it carries on at its next `run_task`.
+    Say(String),
+    /// The task waits for one of these (2 to 6) to be picked: call `Vm::give_choice`.
+    Choose(Vec<Value>),
 }
 
 /// How a whole run ended.
@@ -73,6 +77,8 @@ struct Task<'p> {
     line: usize,
     /// The prompt of an `ask` still waiting for `answer`.
     asking: Option<String>,
+    /// The choices of a `choose` still waiting for `give_choice`.
+    choosing: Option<Vec<Value>>,
     /// Set once the task has finished; asking again gives it back every time.
     done: Option<Step>,
     /// True for an event run, which ends at `EndEvent`.
@@ -94,6 +100,7 @@ impl<'p> Task<'p> {
             stack: Vec::new(),
             line: chunk.lines.first().copied().unwrap_or(1),
             asking: None,
+            choosing: None,
             done: None,
             event,
             that,
@@ -192,6 +199,9 @@ impl<'p> Vm<'p> {
         if let Some(prompt) = &held.asking {
             return Step::Ask(prompt.clone());
         }
+        if let Some(values) = &held.choosing {
+            return Step::Choose(values.clone());
+        }
         std::mem::swap(&mut self.task, held);
         let step = self.guarded_slice(host, budget);
         let Some(task) = self.tasks.get_mut(&id) else {
@@ -205,7 +215,8 @@ impl<'p> Vm<'p> {
             Step::Finished => task.done = Some(step.clone()),
             Step::Error(_) => self.failed = Some(step.clone()),
             Step::Ask(prompt) => task.asking = Some(prompt.clone()),
-            Step::Wait(_) | Step::SliceUsed => {}
+            Step::Choose(values) => task.choosing = Some(values.clone()),
+            Step::Wait(_) | Step::SliceUsed | Step::Say(_) => {}
         }
         step
     }
@@ -226,6 +237,15 @@ impl<'p> Vm<'p> {
         };
         if main.asking.take().is_some() {
             main.stack.push(to_answer(typed));
+        }
+    }
+
+    /// Give the waiting `choose` of this task the value that was picked.
+    pub fn give_choice(&mut self, id: TaskId, v: Value) {
+        if let Some(task) = self.tasks.get_mut(&id)
+            && task.choosing.take().is_some()
+        {
+            task.stack.push(v);
         }
     }
 
@@ -409,6 +429,30 @@ impl<'p> Vm<'p> {
                 let v = self.pop()?;
                 host.show(&ops::show(&v, line)?);
             }
+            Op::Choose(n) => {
+                let mut values = Vec::new();
+                for _ in 0..*n {
+                    values.push(self.pop()?);
+                }
+                values.reverse();
+                if values.len() == 1 {
+                    let Value::List(list) = values.remove(0) else {
+                        return Err(MonsoonError::new(line, CHOOSE_FEW));
+                    };
+                    values = list.items().clone();
+                    if !(2..=6).contains(&values.len()) {
+                        return Err(MonsoonError::new(line, CHOOSE_LIST_SIZE.replace("{n}", &values.len().to_string())));
+                    }
+                }
+                for v in &values {
+                    ops::show(v, line)?;
+                }
+                return Ok(Flow::Pause(Step::Choose(values)));
+            }
+            Op::Say => {
+                let v = self.pop()?;
+                return Ok(Flow::Pause(Step::Say(ops::show(&v, line)?)));
+            }
             Op::Random => {
                 let to = self.pop()?;
                 let from = self.pop()?;
@@ -587,6 +631,10 @@ impl<'p> Vm<'p> {
                 let stage = host.stage().ok_or_else(|| self.bug())?;
                 ops::set_ground(stage, &name, line)?;
             }
+            Op::GoTo(a) => {
+                let stage = host.stage().ok_or_else(|| self.bug())?;
+                stage.go_to(crate::engine::AreaId(*a));
+            }
             Op::MakePicture(c, on_screen) => {
                 let y = self.pop()?;
                 let x = self.pop()?;
@@ -733,6 +781,11 @@ pub fn run_program(program: &Program, host: &mut dyn Host) -> RunResult {
                 None => return RunResult::Stopped,
             },
             Step::Wait(seconds) => host.sleep(seconds),
+            // `say` is a compile error in a text program, so this is never reached.
+            Step::Say(_) | Step::Choose(_) => {
+                let line = vm.tasks.get(&0).map_or(1, |t| t.line);
+                return RunResult::Error(MonsoonError::new(line, OUR_BUG));
+            }
         }
     }
 }

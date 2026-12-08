@@ -4,8 +4,8 @@ use crate::assets::BUILTIN_PICTURES;
 use crate::ast::*;
 use crate::engine::ShapeKind;
 use crate::errors::{
-    ADD_GROUP_ONLY, CAMERA_SHAPE, COLOUR_UNKNOWN, EVENT_NESTED, EVERY_NUMBER, EVERY_POSITIVE, GROUND_WHAT, HIDE_NOT_YET, ON_SCREEN,
-    KEY_NAMES, LEGEND_KEYWORD, LEGEND_SHAPE, MOVES_WITH, MonsoonError, PICTURE_COLOUR, PICTURE_WHAT, PLAY_WHAT, TOO_BIG,
+    ADD_GROUP_ONLY, CAMERA_SHAPE, COLOUR_UNKNOWN, ENTERS_SHAPE, EVENT_NESTED, GO_SHAPE, EVERY_NUMBER, EVERY_POSITIVE, GROUND_WHAT, HIDE_NOT_YET, ON_SCREEN,
+    KEY_NAMES, LEGEND_KEYWORD, LEGEND_SHAPE, MOVES_WITH, MonsoonError, PICTURE_COLOUR, PICTURE_WHAT, PLAY_WHAT, SAY_WHAT, CHOOSE_FEW, CHOOSE_MANY, CHOOSE_WHERE, TALKS_SHAPE, TOO_BIG,
     THAT_NOT_GROUP, WHEN_SHAPE,
 };
 use crate::habits::{else_line, is_other_else_word};
@@ -37,12 +37,13 @@ pub fn parse(source: &str) -> Result<Program, MonsoonError> {
         .collect();
     let has_world = tokens
         .windows(2)
-        .any(|w| w[0].kind == TokenKind::Word && w[0].value == "world" && w[1].kind == TokenKind::Newline);
+        .any(|w| w[0].kind == TokenKind::Word && w[0].value == "world" && w[1].kind == TokenKind::Newline)
+        || tokens.iter().any(|t| t.kind == TokenKind::AreaStart);
     let mut parser = Parser {
         tokens,
         lines,
         has_world,
-        world: None,
+        maps: Vec::new(),
         legend: Vec::new(),
         pos: 0,
         brackets: 0,
@@ -57,7 +58,7 @@ struct Parser<'a> {
     lines: Vec<&'a str>,
     /// True if the program has a `world` line (so a loose `x is 5` is a broken legend line).
     has_world: bool,
-    world: Option<WorldMap>,
+    maps: Vec<WorldMap>,
     legend: Vec<Legend>,
     pos: usize,
     /// Brackets open right now.
@@ -217,7 +218,7 @@ impl Parser<'_> {
         }
         Ok(Program {
             body,
-            world: self.world.take(),
+            maps: std::mem::take(&mut self.maps),
             legend: std::mem::take(&mut self.legend),
         })
     }
@@ -236,7 +237,8 @@ impl Parser<'_> {
     /// A `world` line with its rows, or a legend line, at the left edge. True if one was read.
     fn top_level_map_line(&mut self) -> PResult<bool> {
         let t = self.peek().clone();
-        if t.kind == TokenKind::Word && t.value == "world" && self.peek_at(1).kind == TokenKind::Newline {
+        let is_world = t.kind == TokenKind::Word && t.value == "world" && self.peek_at(1).kind == TokenKind::Newline;
+        if is_world || t.kind == TokenKind::AreaStart {
             self.next();
             self.next();
             let mut rows = Vec::new();
@@ -244,7 +246,8 @@ impl Parser<'_> {
                 let row = self.next();
                 rows.push((row.line, row.value));
             }
-            self.world = Some(WorldMap { line: t.line, rows });
+            let name = (!is_world).then(|| t.value.clone());
+            self.maps.push(WorldMap { line: t.line, name, rows });
             return Ok(true);
         }
         let is_char = t.kind == TokenKind::LegendChar;
@@ -386,6 +389,14 @@ impl Parser<'_> {
                 self.next();
                 StmtKind::Print(self.expr()?)
             }
+            "choose" => return Err(MonsoonError::new(line, CHOOSE_WHERE)),
+            "say" => {
+                self.next();
+                if self.at_line_end() {
+                    return Err(MonsoonError::new(line, SAY_WHAT));
+                }
+                StmtKind::Say(self.expr()?)
+            }
             "ask" => {
                 self.next();
                 StmtKind::AskStmt(self.additive()?)
@@ -451,6 +462,13 @@ impl Parser<'_> {
             "ground" => {
                 self.next();
                 StmtKind::Ground(self.asset_source(line, GROUND_WHAT)?)
+            }
+            "go" => {
+                self.next();
+                if !self.eat_word("to") || self.peek().kind != TokenKind::Name {
+                    return Err(MonsoonError::new(line, GO_SHAPE));
+                }
+                StmtKind::GoTo(self.next().value)
             }
             "hide" => return Err(MonsoonError::new(line, HIDE_NOT_YET)),
             "when" => return self.when(depth),
@@ -589,10 +607,12 @@ impl Parser<'_> {
         let is_word = |t: &Token, w: &str| t.kind == TokenKind::Word && t.value == w;
         let article = |t: &Token| t.kind == TokenKind::Name && (t.value == "a" || t.value == "an");
         // `a slime touches ...` and `a coin is clicked`: an article before a name that is
-        // followed by `touches` or `is clicked`. `when a key` is still the letter A.
+        // followed by `touches`, `enters`, `talks` or `is clicked`. `when a key` is still the letter A.
         let skip_article = article(self.peek())
             && self.peek_at(1).kind == TokenKind::Name
             && (is_word(self.peek_at(2), "touches")
+                || is_word(self.peek_at(2), "enters")
+                || is_word(self.peek_at(2), "talks")
                 || (is_word(self.peek_at(2), "is") && is_word(self.peek_at(3), "clicked")));
         if skip_article {
             self.next();
@@ -638,6 +658,35 @@ impl Parser<'_> {
             EventTrigger::Touches {
                 thing: first.value,
                 other,
+            }
+        } else if first.kind == TokenKind::Name && is_word(&second, "enters") {
+            let third = self.peek_at(2).clone();
+            if third.kind != TokenKind::Name {
+                return Err(MonsoonError::new(line, ENTERS_SHAPE));
+            }
+            self.next();
+            self.next();
+            self.next();
+            EventTrigger::Enters {
+                thing: first.value,
+                area: third.value,
+            }
+        } else if first.kind == TokenKind::Name && is_word(&second, "talks") {
+            // `talks to old_man`, or `talks to a villager` with an article.
+            let mut ahead = 3;
+            if article(self.peek_at(3)) && self.peek_at(4).kind == TokenKind::Name {
+                ahead = 4;
+            }
+            let other = self.peek_at(ahead).clone();
+            if !is_word(self.peek_at(2), "to") || other.kind != TokenKind::Name {
+                return Err(MonsoonError::new(line, TALKS_SHAPE));
+            }
+            for _ in 0..=ahead {
+                self.next();
+            }
+            EventTrigger::TalksTo {
+                thing: first.value,
+                other: other.value,
             }
         } else if first.kind == TokenKind::Name
             && is_word(&second, "is")
@@ -719,10 +768,12 @@ impl Parser<'_> {
                     format!("{} = 0", t.value),
                 ));
             }
-            StmtKind::Assign {
-                name: t.value,
-                value: self.expr()?,
-            }
+            let value = if self.peek().kind == TokenKind::Word && self.peek().value == "choose" {
+                self.choose()?
+            } else {
+                self.expr()?
+            };
+            StmtKind::Assign { name: t.value, value }
         } else if self.at_behaviour_word() {
             let thing = Expr { line, kind: ExprKind::Name(t.value) };
             let behaviour = self.behaviour(line)?;
@@ -940,6 +991,26 @@ impl Parser<'_> {
             line,
             kind: StmtKind::Define { name, params, body },
         })
+    }
+
+    /// `choose "Yes", "No"`, as the whole right side of a `=` line.
+    fn choose(&mut self) -> PResult<Expr> {
+        let line = self.peek().line;
+        self.next();
+        if self.at_line_end() {
+            return Err(MonsoonError::new(line, CHOOSE_FEW));
+        }
+        self.deeper()?;
+        let (items, d) = self.comma_list_d()?;
+        self.shallower(1);
+        let literal = |e: &Expr| matches!(e.kind, ExprKind::Num(_) | ExprKind::Text(_) | ExprKind::Bool(_));
+        if items.len() == 1 && literal(&items[0]) {
+            return Err(MonsoonError::new(line, CHOOSE_FEW));
+        }
+        if items.len() > 6 {
+            return Err(MonsoonError::new(line, CHOOSE_MANY));
+        }
+        Ok(self.node(line, ExprKind::Choose(items), d + 1)?.0)
     }
 
     fn comma_list(&mut self) -> PResult<Vec<Expr>> {
@@ -1221,6 +1292,7 @@ impl Parser<'_> {
                 self.next();
                 (ExprKind::That(name.value), 0)
             }
+            "choose" => return Err(MonsoonError::new(line, CHOOSE_WHERE)),
             "ask" => {
                 self.next();
                 self.deeper()?;

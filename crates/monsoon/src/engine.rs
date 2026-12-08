@@ -28,6 +28,19 @@ pub struct ThingId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GroupId(pub u32);
 
+/// A handle to an area (an `area` map, in written order; a `world` or no map is area 0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AreaId(pub u32);
+
+/// The way a thing faces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Facing {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
 /// What a chaser or follower goes after: one thing, or the nearest member of a group.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Target {
@@ -175,6 +188,10 @@ pub struct Thing {
     pub detour: Detour,
     /// How a thing made from a group shows as text, set when it is made.
     pub label: Option<std::rc::Rc<str>>,
+    /// The area this thing is in (a thing on the screen is in every area).
+    pub area: AreaId,
+    /// The way it faces: set by walking with keys and by moves, kept by jumps.
+    pub facing: Facing,
 }
 
 impl Thing {
@@ -203,6 +220,10 @@ pub enum DrawItem {
     /// `y` already includes the bob; `side` is the box the picture fits in.
     Picture { x: f64, y: f64, side: f64, picture: PictureId, flip: bool },
     Messages(Vec<String>),
+    /// The speech box: who is talking (if anyone is named) and what they say.
+    Speech { name: Option<String>, text: String },
+    /// The choice box: the speech box with a button for each choice; `selected` is the lit one.
+    Choices { name: Option<String>, text: Option<String>, options: Vec<String>, selected: usize },
     ErrorBox(String),
     Banner(String),
 }
@@ -236,18 +257,35 @@ struct Group {
     speed: f64,
 }
 
-/// The tile cells (inclusive) that a solid thing's box covers.
-type Cells = (i32, i32, i32, i32);
+/// The area and the tile cells (inclusive) that a solid thing's box covers.
+type Cells = (u32, i32, i32, i32, i32);
+
+/// One area: its name, size, ground and start tile.
+struct Area {
+    name: String,
+    /// The size in tiles, if the program has a map.
+    size: Option<(u32, u32)>,
+    ground: Option<PictureId>,
+    start: Option<(u32, u32)>,
+}
 
 /// The shapes and the background.
 pub struct Engine {
     things: Vec<Thing>,
     groups: Vec<Group>,
-    /// The size of the world in tiles, if the program has a map.
-    world: Option<(u32, u32)>,
-    ground: Option<PictureId>,
-    /// The solid things, by the tile cells they cover.
-    grid: HashMap<(i32, i32), Vec<ThingId>>,
+    /// Every area; area 0 always exists.
+    areas: Vec<Area>,
+    /// Has `add_area` named area 0 yet?
+    areas_added: bool,
+    current: AreaId,
+    /// Every door, in the order made.
+    doors: Vec<(AreaId, crate::bytecode::Door)>,
+    /// The hero and the door whose tile their centre was in at the last check or arrival.
+    in_door: Option<(ThingId, usize)>,
+    /// The arrivals that carried a hero since the last `take_arrivals`.
+    arrivals: Vec<(AreaId, ThingId)>,
+    /// The solid things, by area and the tile cells they cover.
+    grid: HashMap<(u32, i32, i32), Vec<ThingId>>,
     /// The cells each thing is in the grid under (parallel to `things`).
     cells: Vec<Option<Cells>>,
     background: Colour,
@@ -278,8 +316,12 @@ impl Engine {
         Engine {
             things: Vec::new(),
             groups: Vec::new(),
-            world: None,
-            ground: None,
+            areas: vec![Area { name: String::new(), size: None, ground: None, start: None }],
+            areas_added: false,
+            current: AreaId(0),
+            doors: Vec::new(),
+            in_door: None,
+            arrivals: Vec::new(),
             grid: HashMap::new(),
             cells: Vec::new(),
             background: Colour::Black, names, clock: 0.0,
@@ -328,6 +370,8 @@ impl Engine {
             behaviour: None,
             detour: Detour::default(),
             label: None,
+            area: self.current,
+            facing: Facing::Down,
         };
         // Placed exactly, then kept inside the world's edges (made is not moved). A thing on the
         // screen is kept inside the screen instead.
@@ -339,9 +383,165 @@ impl Engine {
         ThingId((self.things.len() - 1) as u32)
     }
 
-    /// Sets the size of the world, in tiles.
+    /// Sets the size of the current area, in tiles.
     pub fn set_world(&mut self, width: u32, height: u32) {
-        self.world = Some((width, height));
+        self.areas[self.current.0 as usize].size = Some((width, height));
+    }
+
+    /// Adds an area of this size. The first call names and sizes area 0; each later call makes
+    /// a new area, with grass as its ground.
+    pub fn add_area(&mut self, name: &str, width: u32, height: u32) -> AreaId {
+        if !self.areas_added {
+            self.areas_added = true;
+            let area = &mut self.areas[0];
+            area.name = name.to_string();
+            area.size = Some((width, height));
+            return AreaId(0);
+        }
+        let ground = self.names.picture("grass");
+        self.areas.push(Area { name: name.to_string(), size: Some((width, height)), ground, start: None });
+        AreaId((self.areas.len() - 1) as u32)
+    }
+
+    /// Makes another area current, carrying nobody (used while building).
+    pub fn set_area(&mut self, area: AreaId) {
+        self.current = area;
+    }
+
+    /// The current area.
+    pub fn area(&self) -> AreaId {
+        self.current
+    }
+
+    /// An area's name (`""` for a `world` or no map).
+    pub fn area_name(&self, area: AreaId) -> &str {
+        &self.areas[area.0 as usize].name
+    }
+
+    /// How many areas there are.
+    pub fn area_count(&self) -> usize {
+        self.areas.len()
+    }
+
+    /// Sets the current area's start tile.
+    pub fn set_start(&mut self, x: u32, y: u32) {
+        self.areas[self.current.0 as usize].start = Some((x, y));
+    }
+
+    /// Adds a door in the current area: a thing showing the `door` picture that blocks nothing,
+    /// belongs to no group and shows as text as `a door`.
+    pub fn add_door(&mut self, digit: u8, x: u32, y: u32) -> ThingId {
+        let (fx, fy) = (x as f64, y as f64);
+        let id = match self.names.picture("door") {
+            Some(p) => self.make_picture(p, 1.0, fx, fy),
+            None => self.make(ShapeKind::Square, Colour::Brown, 1.0, fx, fy, String::new()),
+        };
+        self.thing_mut(id).label = Some("a door".into());
+        self.doors.push((self.current, crate::bytecode::Door { digit, x, y }));
+        id
+    }
+
+    /// The hero: the first thing in the current area, in the order made, that moves with keys.
+    pub fn hero(&self) -> Option<ThingId> {
+        self.things
+            .iter()
+            .position(|t| {
+                !t.removed && !t.on_screen && t.area == self.current && matches!(t.behaviour, Some(Behaviour::MovesWith(_)))
+            })
+            .map(|i| ThingId(i as u32))
+    }
+
+    /// Travels to an area: the hero (if any) arrives on its start tile, or beside its first door
+    /// in reading order, or else keeps their place, kept inside the new area. Without a hero only
+    /// the area changes.
+    pub fn go_to(&mut self, area: AreaId) {
+        let Some(hero) = self.hero() else {
+            self.current = area;
+            return;
+        };
+        let first_door = self
+            .doors
+            .iter()
+            .filter(|(a, _)| *a == area)
+            .map(|(_, d)| (d.x, d.y))
+            .min_by_key(|&(x, y)| (y, x));
+        let at = match (self.areas[area.0 as usize].start, first_door) {
+            (Some(start), _) => Some(start),
+            (None, Some(door)) => Some(self.beside_door(area, door, hero)),
+            (None, None) => None,
+        };
+        self.arrive(area, hero, at);
+    }
+
+    /// Door travel: a hero whose centre has just entered a door's tile is carried beside the
+    /// door with the same digit in the other area, and the `door` sound plays.
+    pub fn check_doors(&mut self) {
+        if self.doors.is_empty() {
+            return;
+        }
+        let Some(hero) = self.hero() else {
+            self.in_door = None;
+            return;
+        };
+        let now = self.door_under(hero);
+        let entered = now.is_some() && self.in_door != now.map(|d| (hero, d));
+        self.in_door = now.map(|d| (hero, d));
+        let Some(d) = now.filter(|_| entered) else { return };
+        let (from, door) = self.doors[d];
+        let Some((area, to)) = crate::areas::partner(&self.doors, from, door.digit) else { return };
+        let at = self.beside_door(area, (to.x, to.y), hero);
+        self.arrive(area, hero, Some(at));
+        if let Some(sound) = self.names.sound("door") {
+            self.queue_sound(SoundCmd::Play(sound));
+        }
+    }
+
+    /// The arrivals that carried a hero since the last call, in order.
+    pub fn take_arrivals(&mut self) -> Vec<(AreaId, ThingId)> {
+        std::mem::take(&mut self.arrivals)
+    }
+
+    /// The door in the current area whose tile cell holds the thing's centre, if any.
+    fn door_under(&self, id: ThingId) -> Option<usize> {
+        let t = self.thing(id);
+        self.doors.iter().position(|(a, d)| {
+            *a == t.area && (t.x - d.x as f64).abs() < 0.5 && (t.y - d.y as f64).abs() < 0.5
+        })
+    }
+
+    /// The tile beside a door in an area, for this hero, trying the side they face first: tiles
+    /// with a solid thing (other than the hero) or a door are not free.
+    fn beside_door(&self, area: AreaId, door: (u32, u32), hero: ThingId) -> (u32, u32) {
+        let size = self.areas[area.0 as usize].size.unwrap_or((COLUMNS as u32, ROWS as u32));
+        let blocked = |x: u32, y: u32| {
+            if self.doors.iter().any(|(a, d)| *a == area && (d.x, d.y) == (x, y)) {
+                return true;
+            }
+            let Some(ids) = self.grid.get(&(area.0, x as i32, y as i32)) else { return false };
+            ids.iter().filter(|&&t| t != hero).any(|&t| {
+                let b = self.box_of(t);
+                (b.x - x as f64).abs() < b.hw + 0.5 - crate::moving::EPS
+                    && (b.y - y as f64).abs() < b.hh + 0.5 - crate::moving::EPS
+            })
+        };
+        crate::areas::beside(door, size, self.thing(hero).facing, &blocked)
+    }
+
+    /// The hero arrives in an area: it becomes current, then the hero is placed exactly there
+    /// (or kept where they are, inside the new area), keeping the way they face.
+    fn arrive(&mut self, area: AreaId, hero: ThingId, at: Option<(u32, u32)>) {
+        self.current = area;
+        let flip = self.thing(hero).flip;
+        self.thing_mut(hero).area = area;
+        let (x, y) = match at {
+            Some((x, y)) => (x as f64, y as f64),
+            None => (self.thing(hero).x, self.thing(hero).y),
+        };
+        self.jump(hero, x, y);
+        self.thing_mut(hero).flip = flip;
+        self.reindex(hero);
+        self.in_door = self.door_under(hero).map(|d| (hero, d));
+        self.arrivals.push((area, hero));
     }
 
     /// Makes the camera follow a thing (or the only member of a group), or stop following.
@@ -361,7 +561,7 @@ impl Engine {
                 _ => None,
             },
         });
-        if let Some(t) = target.map(|id| self.thing(id)).filter(|t| !t.removed) {
+        if let Some(t) = target.map(|id| self.thing(id)).filter(|t| self.live(t)) {
             let (width, height) = self.world_size();
             let axis = |at: f64, view: f64, world: f64| (at - 0.5 - view / 2.0).clamp(0.0, (world - view).max(0.0));
             self.camera.set((axis(t.x, COLUMNS, width), axis(t.y, ROWS, height)));
@@ -369,12 +569,22 @@ impl Engine {
         self.camera.get()
     }
 
-    /// The world's width and height in tiles (the screen's, when the program has no map).
+    /// The current area's width and height in tiles (the screen's, when the program has no map).
     pub fn world_size(&self) -> (f64, f64) {
-        match self.world {
+        self.size_of(self.current)
+    }
+
+    /// An area's width and height in tiles (the screen's, when the program has no map).
+    fn size_of(&self, area: AreaId) -> (f64, f64) {
+        match self.areas[area.0 as usize].size {
             Some((w, h)) => (w as f64, h as f64),
             None => (COLUMNS, ROWS),
         }
+    }
+
+    /// Is a thing in play here: not removed, and in the current area or on the screen?
+    fn live(&self, t: &Thing) -> bool {
+        !t.removed && (t.on_screen || t.area == self.current)
     }
 
     /// Makes a group. `picture` and `solid` are what a new member looks like.
@@ -416,8 +626,13 @@ impl Engine {
         id
     }
 
-    /// The things of a group that are not removed, in the order made.
+    /// The things of a group in the current area that are not removed, in the order made.
     pub fn members(&self, group: GroupId) -> Vec<ThingId> {
+        self.groups[group.0 as usize].members.iter().copied().filter(|&m| self.live(self.thing(m))).collect()
+    }
+
+    /// The things of a group in every area that are not removed, in the order made.
+    pub fn all_members(&self, group: GroupId) -> Vec<ThingId> {
         self.groups[group.0 as usize].members.iter().copied().filter(|&m| !self.thing(m).removed).collect()
     }
 
@@ -448,14 +663,14 @@ impl Engine {
         self.groups.len()
     }
 
-    /// Sets the picture drawn tiled under the whole world.
+    /// Sets the picture drawn tiled under the whole of the current area.
     pub fn set_ground(&mut self, picture: Option<PictureId>) {
-        self.ground = picture;
+        self.areas[self.current.0 as usize].ground = picture;
     }
 
-    /// The solid-thing grid cell that holds a coordinate.
-    fn cell(&self, v: f64) -> i32 {
-        let (w, h) = self.world_size();
+    /// The solid-thing grid cell that holds a coordinate in an area.
+    fn cell(&self, area: AreaId, v: f64) -> i32 {
+        let (w, h) = self.size_of(area);
         (v + 0.5).floor().clamp(-1.0, w.max(h) + 2.0) as i32
     }
 
@@ -466,7 +681,8 @@ impl Engine {
             return None;
         }
         let (w, h) = t.half_extent();
-        Some((self.cell(t.x - w), self.cell(t.x + w), self.cell(t.y - h), self.cell(t.y + h)))
+        let a = t.area;
+        Some((a.0, self.cell(a, t.x - w), self.cell(a, t.x + w), self.cell(a, t.y - h), self.cell(a, t.y + h)))
     }
 
     /// Brings the solid-thing grid up to date after a thing was made, moved, resized or removed.
@@ -476,34 +692,35 @@ impl Engine {
         if new == old {
             return;
         }
-        if let Some((x0, x1, y0, y1)) = old {
+        if let Some((a, x0, x1, y0, y1)) = old {
             for cx in x0..=x1 {
                 for cy in y0..=y1 {
-                    if let Some(v) = self.grid.get_mut(&(cx, cy)) {
+                    if let Some(v) = self.grid.get_mut(&(a, cx, cy)) {
                         v.retain(|&t| t != id);
                         if v.is_empty() {
-                            self.grid.remove(&(cx, cy));
+                            self.grid.remove(&(a, cx, cy));
                         }
                     }
                 }
             }
         }
-        if let Some((x0, x1, y0, y1)) = new {
+        if let Some((a, x0, x1, y0, y1)) = new {
             for cx in x0..=x1 {
                 for cy in y0..=y1 {
-                    self.grid.entry((cx, cy)).or_default().push(id);
+                    self.grid.entry((a, cx, cy)).or_default().push(id);
                 }
             }
         }
         self.cells[id.0 as usize] = new;
     }
 
-    /// The boxes of the solid things in a region (tiles), apart from `except`.
+    /// The boxes of the solid things in a region (tiles) of `except`'s area, apart from `except`.
     fn solids_in(&self, lo: (f64, f64), hi: (f64, f64), except: ThingId) -> Vec<Box2> {
+        let a = self.thing(except).area;
         let mut ids: Vec<ThingId> = Vec::new();
-        for cx in self.cell(lo.0)..=self.cell(hi.0) {
-            for cy in self.cell(lo.1)..=self.cell(hi.1) {
-                if let Some(v) = self.grid.get(&(cx, cy)) {
+        for cx in self.cell(a, lo.0)..=self.cell(a, hi.0) {
+            for cy in self.cell(a, lo.1)..=self.cell(a, hi.1) {
+                if let Some(v) = self.grid.get(&(a.0, cx, cy)) {
                     ids.extend(v.iter().copied().filter(|&t| t != except));
                 }
             }
@@ -519,9 +736,33 @@ impl Engine {
         Box2 { x: t.x, y: t.y, hw, hh }
     }
 
+    /// Is the thing in the game's current area (not removed, and not fixed to the screen)?
+    pub fn is_here(&self, id: ThingId) -> bool {
+        let t = self.thing(id);
+        !t.removed && !t.on_screen && t.area == self.current
+    }
+
+    /// Turns a thing to face the way it went from `(x0, y0)`: the way `x` changed, or the way
+    /// `y` changed if `x` didn't. A thing that didn't move keeps its facing.
+    fn face_moved(&mut self, id: ThingId, x0: f64, y0: f64) {
+        let t = self.thing_mut(id);
+        if t.x != x0 {
+            t.facing = if t.x < x0 { Facing::Left } else { Facing::Right };
+        } else if t.y != y0 {
+            t.facing = if t.y < y0 { Facing::Up } else { Facing::Down };
+        }
+    }
+
     /// Moves a thing by `dx` then `dy`, each stopping flush against the world's edges and the
-    /// first solid thing in the way. A thing fixed to the screen just moves.
+    /// first solid thing in the way, and turns it the way it went. A thing fixed to the screen
+    /// just moves.
     pub fn move_by(&mut self, id: ThingId, dx: f64, dy: f64) {
+        let (x0, y0) = (self.thing(id).x, self.thing(id).y);
+        self.shift(id, dx, dy);
+        self.face_moved(id, x0, y0);
+    }
+
+    fn shift(&mut self, id: ThingId, dx: f64, dy: f64) {
         if self.thing(id).on_screen {
             let t = self.thing(id);
             let (x, y) = (t.x + dx, t.y + dy);
@@ -530,7 +771,7 @@ impl Engine {
             self.set_position(id, x, y);
             return;
         }
-        let world = self.world_size();
+        let world = self.size_of(self.thing(id).area);
         for (axis, delta) in [(Axis::X, dx), (Axis::Y, dy)] {
             let b = self.box_of(id);
             let reach = edge_delta(b, delta, axis, world);
@@ -561,7 +802,7 @@ impl Engine {
     /// Gives a group's members, now and later, a behaviour (or none).
     pub fn set_group_behaviour(&mut self, group: GroupId, behaviour: Option<Behaviour>) {
         self.groups[group.0 as usize].behaviour = behaviour.clone();
-        for id in self.members(group) {
+        for id in self.all_members(group) {
             self.set_behaviour(id, behaviour.clone());
         }
     }
@@ -569,7 +810,7 @@ impl Engine {
     /// Sets the speed of a group's members, now and later.
     pub fn set_group_speed(&mut self, group: GroupId, speed: f64) {
         self.groups[group.0 as usize].speed = speed;
-        for id in self.members(group) {
+        for id in self.all_members(group) {
             self.thing_mut(id).speed = speed;
         }
     }
@@ -581,11 +822,16 @@ impl Engine {
         }
         for i in 0..self.things.len() {
             let id = ThingId(i as u32);
-            if self.things[i].removed {
+            if !self.live(&self.things[i]) {
                 continue;
             }
             let Some(mut behaviour) = self.things[i].behaviour.take() else { continue };
+            let (x0, y0) = (self.things[i].x, self.things[i].y);
             self.run_behaviour(id, &mut behaviour, dt, keys_down, random);
+            // Walking with keys turns the thing in `run_behaviour`; other behaviours face the way they went.
+            if !matches!(behaviour, Behaviour::MovesWith(_)) {
+                self.face_moved(id, x0, y0);
+            }
             self.things[i].behaviour = Some(behaviour);
         }
     }
@@ -602,6 +848,13 @@ impl Engine {
                 let (dx, dy) = key_direction(held(l), held(r), held(u), held(d));
                 self.walk(id, Axis::X, dx * step, step);
                 self.walk(id, Axis::Y, dy * step, step);
+                // Face the way the held keys point, even when blocked; across beats up and down.
+                let t = self.thing_mut(id);
+                if dx != 0.0 {
+                    t.facing = if dx < 0.0 { Facing::Left } else { Facing::Right };
+                } else if dy != 0.0 {
+                    t.facing = if dy < 0.0 { Facing::Up } else { Facing::Down };
+                }
             }
             Behaviour::Chases(target) => self.chase(id, *target, CHASE_STOP, false, step, dt),
             Behaviour::Follows(target) => self.chase(id, *target, FOLLOW_STOP, true, step, dt),
@@ -623,7 +876,7 @@ impl Engine {
         match target {
             Target::Thing(t) => {
                 let t = self.thing(t);
-                (!t.removed).then_some((t.x, t.y))
+                self.live(t).then_some((t.x, t.y))
             }
             Target::Group(g) => {
                 let mut best: Option<(f64, (f64, f64))> = None;
@@ -705,7 +958,7 @@ impl Engine {
             self.set_position(id, x, y);
             return (delta.abs(), 0.0);
         }
-        let world = self.world_size();
+        let world = self.size_of(self.thing(id).area);
         let b = self.box_of(id);
         let reach = edge_delta(b, delta, axis, world);
         let margin = CORNER_REACH;
@@ -749,7 +1002,7 @@ impl Engine {
 
     /// A plain sweep along one axis (no corner help).
     fn slide(&mut self, id: ThingId, axis: Axis, delta: f64) {
-        let world = self.world_size();
+        let world = self.size_of(self.thing(id).area);
         let b = self.box_of(id);
         let reach = edge_delta(b, delta, axis, world);
         let (lo, hi) = match axis {
@@ -768,10 +1021,10 @@ impl Engine {
         self.set_position(id, x, y);
     }
 
-    /// Places a thing exactly there, then keeps it inside the world's edges (the screen's, for a thing on the screen).
+    /// Places a thing exactly there, then keeps it inside its area's edges (the screen's, for a thing on the screen).
     pub fn jump(&mut self, id: ThingId, x: f64, y: f64) {
         let (hw, hh) = self.thing(id).half_extent();
-        let bounds = if self.thing(id).on_screen { (COLUMNS, ROWS) } else { self.world_size() };
+        let bounds = if self.thing(id).on_screen { (COLUMNS, ROWS) } else { self.size_of(self.thing(id).area) };
         let (x, y) = keep_inside(Box2 { x, y, hw, hh }, bounds);
         self.set_position(id, x, y);
     }
@@ -866,7 +1119,7 @@ impl Engine {
     /// stop flush against what they meet); removed shapes never touch.
     pub fn touching(&self, a: ThingId, b: ThingId) -> bool {
         let (a, b) = (self.thing(a), self.thing(b));
-        if a.removed || b.removed || a.on_screen || b.on_screen {
+        if a.removed || b.removed || a.on_screen || b.on_screen || a.area != self.current || b.area != self.current {
             return false;
         }
         // Solid things stop flush against each other, so for them meeting counts as touching.
@@ -898,7 +1151,7 @@ impl Engine {
     /// Has the shape reached any side of the world (or gone past it)?
     pub fn touching_edge(&self, a: ThingId) -> bool {
         let t = self.thing(a);
-        if t.removed || t.on_screen {
+        if t.removed || t.on_screen || t.area != self.current {
             return false;
         }
         let (w, h) = t.half_extent();
@@ -917,7 +1170,7 @@ impl Engine {
                 .iter()
                 .enumerate()
                 .rev()
-                .find(|(_, t)| !t.removed && t.on_screen == on_screen && covers(t, x, y))
+                .find(|(_, t)| self.live(t) && t.on_screen == on_screen && covers(t, x, y))
                 .map(|(i, _)| ThingId(i as u32))
         };
         find(true, screen).or_else(|| find(false, world))
@@ -927,13 +1180,13 @@ impl Engine {
     /// fixed to the screen, each in the order made. Things off the view (by more than a tile) are left out.
     pub fn draw_list(&self) -> Vec<DrawItem> {
         let mut items = vec![DrawItem::Clear(self.background)];
-        if let Some(picture) = self.ground {
+        if let Some(picture) = self.areas[self.current.0 as usize].ground {
             let (w, h) = self.world_size();
             let (cx, cy) = self.camera();
             items.push(DrawItem::Ground { picture, x: -cx * TILE, y: -cy * TILE, columns: w as u32, rows: h as u32 });
         }
         let camera = self.camera();
-        let live = |t: &&Thing| !t.removed;
+        let live = |t: &&Thing| self.live(t);
         let passes: [&dyn Fn(&Thing) -> bool; 3] =
             [&|t| !t.on_screen && t.solid, &|t| !t.on_screen && !t.solid, &|t| t.on_screen];
         for pass in passes {

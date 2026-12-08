@@ -7,9 +7,9 @@ use crate::ast::{
 };
 use crate::bytecode::{FileKind, FileUse};
 use crate::errors::{
-    ADD_GROUP_ONLY, ASK_IN_GAME, EVENT_NESTED, EVENT_SUBJECT, GAMES_ONLY, GROUP_SET, LEGEND_CHAR, LEGEND_MISSING,
+    ADD_GROUP_ONLY, AREA_AND_WORLD, AREA_TWICE, AREA_UNKNOWN, AREA_UNKNOWN_HINT, AREAS_NONE, ASK_IN_GAME, DOOR_ALONE, DOOR_MANY, EVENT_NESTED, EVENT_SUBJECT, GAMES_ONLY, GROUP_SET, LEGEND_CHAR, LEGEND_MISSING,
     LEGEND_NEEDS_PICTURE, LEGEND_NO_MAP, LEGEND_TWICE, MUSIC_NONE, MonsoonError, THAT_NOT_GROUP, THAT_OUTSIDE, PICTURE_TYPE, PICTURE_QUOTED, PICTURE_NEEDS_QUOTES, SOUND_QUOTED,
-    PICTURE_UNKNOWN, PICTURE_UNKNOWN_HINT, SOUND_TYPE, SOUND_UNKNOWN, SOUND_UNKNOWN_HINT,
+    CHOOSE_IN_TEXT, PICTURE_UNKNOWN, PICTURE_UNKNOWN_HINT, SAY_IN_TEXT, SOUND_TYPE, SOUND_UNKNOWN, SOUND_UNKNOWN_HINT,
 };
 use crate::suggest::{closest_word, edit_distance};
 
@@ -30,8 +30,9 @@ pub struct CheckedProgram {
     pub is_game: bool,
     /// Every picture and sound file named in quotes, first use only, in source order.
     pub files: Vec<FileUse>,
-    /// The map under `world`, if the program has one (already checked).
-    pub world: Option<WorldMap>,
+    /// The `world` map (one) or the `area` maps, in written order; empty if there are none
+    /// (already checked).
+    pub maps: Vec<WorldMap>,
     /// The legend lines, in source order (already checked).
     pub legend: Vec<Legend>,
 }
@@ -61,7 +62,7 @@ const VALUE_WORDS: &[&str] = &[
     "text",
 ];
 // Words other languages use to put text on the screen.
-const PRINT_FAMILY: &[&str] = &["show", "say", "echo", "puts", "display"];
+const PRINT_FAMILY: &[&str] = &["show", "echo", "puts", "display"];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Place {
@@ -143,14 +144,15 @@ pub fn check(program: Program, source: &str) -> Result<CheckedProgram, MonsoonEr
         globals,
         top_names,
         legend_names: program.legend.iter().map(|l| l.name.clone()).collect(),
+        areas: program.maps.iter().filter_map(|m| m.name.clone()).collect(),
         lines,
     };
-    c.legend(&program.legend, program.world.as_ref())?;
+    c.legend(&program.legend, &program.maps)?;
     // `that` and `add … at` need groups, so without any game they only get the games message.
     let mut early = Scan::default();
     scan_stmts(&program.body, &mut early);
     if !early.game
-        && program.world.is_none()
+        && program.maps.is_empty()
         && let Some((line, word)) = early.group_word
     {
         return Err(MonsoonError::new(line, GAMES_ONLY.replace("{word}", word)));
@@ -159,7 +161,7 @@ pub fn check(program: Program, source: &str) -> Result<CheckedProgram, MonsoonEr
     c.run(&mut body)?;
     let mut found = Scan::default();
     scan_stmts(&body, &mut found);
-    if program.world.is_some() {
+    if !program.maps.is_empty() {
         found.game = true;
     }
     for l in &program.legend {
@@ -191,13 +193,23 @@ pub fn check(program: Program, source: &str) -> Result<CheckedProgram, MonsoonEr
     {
         return Err(MonsoonError::new(line, GAMES_ONLY.replace("{word}", word)));
     }
+    if !found.game
+        && let Some(line) = found.say
+    {
+        return Err(MonsoonError::new(line, SAY_IN_TEXT));
+    }
+    if !found.game
+        && let Some(line) = found.choose
+    {
+        return Err(MonsoonError::new(line, CHOOSE_IN_TEXT));
+    }
     Ok(CheckedProgram {
         body,
         words: c.words,
         globals: c.globals,
         is_game: found.game,
         files: found.files,
-        world: program.world,
+        maps: program.maps,
         legend: program.legend,
     })
 }
@@ -211,6 +223,10 @@ struct Scan {
     play: Option<(usize, &'static str)>,
     /// The first `that` or `add … at`: its line, and the word to name in the message.
     group_word: Option<(usize, &'static str)>,
+    /// The line of the first `say`.
+    say: Option<usize>,
+    /// The line of the first `choose`.
+    choose: Option<usize>,
     files: Vec<FileUse>,
 }
 
@@ -254,6 +270,10 @@ fn scan_stmt(s: &Stmt, f: &mut Scan) {
         }
         StmtKind::AskStmt(v) => {
             f.ask.get_or_insert(s.line);
+            scan_expr(v, f);
+        }
+        StmtKind::Say(v) => {
+            f.say.get_or_insert(s.line);
             scan_expr(v, f);
         }
         StmtKind::If {
@@ -337,6 +357,7 @@ fn scan_stmt(s: &Stmt, f: &mut Scan) {
             f.group_word.get_or_insert((s.line, "camera"));
             scan_expr(target, f);
         }
+        StmtKind::GoTo(_) => f.game = true,
         StmtKind::Ground(source) => {
             f.game = true;
             f.source(FileKind::Picture, source, s.line);
@@ -375,6 +396,12 @@ fn scan_expr(e: &Expr, f: &mut Scan) {
         ExprKind::Ask(v) => {
             f.ask.get_or_insert(e.line);
             scan_expr(v, f);
+        }
+        ExprKind::Choose(items) => {
+            f.choose.get_or_insert(e.line);
+            for i in items {
+                scan_expr(i, f);
+            }
         }
         ExprKind::Random { from, to } => {
             scan_expr(from, f);
@@ -427,12 +454,14 @@ struct Checker {
     top_names: Vec<String>,
     /// Names the legend makes into groups.
     legend_names: Vec<String>,
+    /// The `area` names, in written order (empty for a `world` or no map).
+    areas: Vec<String>,
     lines: Vec<String>,
 }
 
 impl Checker {
     /// Check the legend against the map. The first mistake in source order wins.
-    fn legend(&self, legend: &[Legend], world: Option<&WorldMap>) -> Result<(), MonsoonError> {
+    fn legend(&self, legend: &[Legend], maps: &[WorldMap]) -> Result<(), MonsoonError> {
         let mut first: Option<MonsoonError> = None;
         let mut note = |e: MonsoonError| {
             if first.as_ref().is_none_or(|f| e.line < f.line) {
@@ -441,7 +470,7 @@ impl Checker {
         };
         for (i, l) in legend.iter().enumerate() {
             let c = l.ch.to_string();
-            if world.is_none() {
+            if maps.is_empty() {
                 note(MonsoonError::new(
                     l.line,
                     LEGEND_NO_MAP.replace("{c}", &c).replace("{name}", &l.name),
@@ -473,10 +502,27 @@ impl Checker {
                 note(MonsoonError::new(l.line, message));
             }
         }
-        if let Some(world) = world {
-            'rows: for (n, (line, row)) in world.rows.iter().enumerate() {
+        // A program has a `world` or `area` maps, never both; area names are all different.
+        for (i, m) in maps.iter().enumerate() {
+            if m.name.is_some() != maps[0].name.is_some() {
+                note(MonsoonError::new(m.line, AREA_AND_WORLD));
+                break;
+            }
+            if let Some(name) = &m.name
+                && let Some(earlier) = maps[..i].iter().find(|e| e.name.as_ref() == Some(name))
+            {
+                note(MonsoonError::new(
+                    m.line,
+                    AREA_TWICE.replace("{name}", name).replace("{line}", &earlier.line.to_string()),
+                ));
+                break;
+            }
+        }
+        for map in maps {
+            'rows: for (n, (line, row)) in map.rows.iter().enumerate() {
                 for ch in row.chars() {
-                    if ch != ' ' && ch != '.' && !legend.iter().any(|l| l.ch == ch) {
+                    let door = map.name.is_some() && ch.is_ascii_digit();
+                    if ch != ' ' && ch != '.' && !door && !legend.iter().any(|l| l.ch == ch) {
                         let c = ch.to_string();
                         note(MonsoonError::new(
                             *line,
@@ -489,7 +535,29 @@ impl Checker {
                 }
             }
         }
-        first.map_or(Ok(()), Err)
+        first.or_else(|| door_error(maps)).map_or(Ok(()), Err)
+    }
+
+    /// An area name after `go to` or `enters`: the program must have areas, and know this one.
+    fn area(&self, name: &str, word: &str, line: usize) -> Result<(), MonsoonError> {
+        if self.areas.is_empty() {
+            return Err(MonsoonError::new(line, AREAS_NONE.replace("{word}", word)));
+        }
+        if self.areas.iter().any(|a| a == name) {
+            return Ok(());
+        }
+        let names: Vec<&str> = self.areas.iter().map(String::as_str).collect();
+        let message = AREA_UNKNOWN.replace("{name}", name);
+        Err(match closest_word(name, &names) {
+            Some(s) => {
+                let hint = AREA_UNKNOWN_HINT.replace("{name}", name).replace("{suggestion}", s);
+                match self.line_with(line, name, s) {
+                    Some(t) => MonsoonError::with_try(line, hint, t),
+                    None => MonsoonError::new(line, hint),
+                }
+            }
+            None => MonsoonError::new(line, message),
+        })
     }
 
     /// A name from the legend is a group, so nothing else can be stored in it.
@@ -557,6 +625,14 @@ impl Checker {
                 }
             }
             EventTrigger::Clicked(thing) => subjects.push(thing),
+            EventTrigger::Enters { thing, area } => {
+                self.area(area, "enters", line)?;
+                subjects.push(thing);
+            }
+            EventTrigger::TalksTo { thing, other } => {
+                subjects.push(thing);
+                subjects.push(other);
+            }
             EventTrigger::Key(_) | EventTrigger::Every(_) | EventTrigger::Forever => {}
         }
         for name in subjects.iter() {
@@ -599,9 +675,11 @@ impl Checker {
                 }
                 push_unique(&mut scope.known, name);
             }
-            StmtKind::Print(v) | StmtKind::AskStmt(v) | StmtKind::Wait(v) | StmtKind::PictureLine(v) => {
-                self.expr(v, scope)?
-            }
+            StmtKind::Print(v)
+            | StmtKind::AskStmt(v)
+            | StmtKind::Wait(v)
+            | StmtKind::PictureLine(v)
+            | StmtKind::Say(v) => self.expr(v, scope)?,
             StmtKind::If {
                 branches,
                 else_body,
@@ -745,6 +823,7 @@ impl Checker {
             }
             StmtKind::CameraFollows(target) => self.expr(target, scope)?,
             StmtKind::Ground(source) => self.picture(source, line)?,
+            StmtKind::GoTo(name) => self.area(name, "go to", line)?,
             // Top-level events are handled in `run`; one reaching here is inside a block.
             StmtKind::Event { .. } => return Err(MonsoonError::new(line, EVENT_NESTED)),
         }
@@ -880,7 +959,7 @@ impl Checker {
                 self.expr(index, scope)?;
                 self.expr(list, scope)?;
             }
-            ExprKind::ListLit(items) => {
+            ExprKind::Choose(items) | ExprKind::ListLit(items) => {
                 for i in items.iter_mut() {
                     self.expr(i, scope)?;
                 }
@@ -981,4 +1060,35 @@ impl Checker {
         }
         self.file_type(source, true, line)
     }
+}
+
+/// Every door digit goes in exactly two areas, once in each. Gives the first mistake in
+/// source order.
+fn door_error(maps: &[WorldMap]) -> Option<MonsoonError> {
+    let mut first: Option<MonsoonError> = None;
+    for digit in '0'..='9' {
+        // Where the digit is, in reading order: the area index and the row's line.
+        let mut at: Vec<(usize, usize)> = Vec::new();
+        for (a, map) in maps.iter().enumerate() {
+            for (line, row) in &map.rows {
+                at.extend(row.chars().filter(|&c| c == digit).map(|_| (a, *line)));
+            }
+        }
+        let d = digit.to_string();
+        let error = if at.len() == 1 {
+            let area = maps[at[0].0].name.clone().unwrap_or_default();
+            Some(MonsoonError::new(at[0].1, DOOR_ALONE.replace("{d}", &d).replace("{area}", &area)))
+        } else {
+            at.iter()
+                .enumerate()
+                .find(|(i, (a, _))| *i >= 2 || at[..*i].iter().any(|(b, _)| b == a))
+                .map(|(_, (_, line))| MonsoonError::new(*line, DOOR_MANY.replace("{d}", &d)))
+        };
+        if let Some(e) = error
+            && first.as_ref().is_none_or(|f| e.line < f.line)
+        {
+            first = Some(e);
+        }
+    }
+    first
 }

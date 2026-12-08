@@ -106,6 +106,48 @@ hero moves with arrow keys
 camera follows hero
 ```
 
+People can talk. Stand next to the old man, face him and press space, and the game starts the `when` block. `say` shows a speech box, and `choose` shows buttons (up and down move, space picks):
+
+```
+T is tree, solid
+@ is hero, picture knight
+o is old_man
+world
+    TTTTTTTT
+    T@.o...T
+    TTTTTTTT
+hero moves with arrow keys
+
+when hero talks to old_man
+    say "Hello, traveller!"
+    answer = choose "Tell me more", "Goodbye"
+    if answer is "Tell me more"
+        say "The cave to the east is full of slimes."
+```
+
+A game can have more than one map. Each `area` has a name, and a digit in a map is a door. Put the same digit in two areas and the hero walks between them. `go to cave` also takes the hero there, and `when hero enters cave` runs when they arrive:
+
+```
+T is tree, solid
+R is rock, solid
+@ is hero, picture knight
+area village
+    TTTTTTTT
+    T@....1T
+    TTTTTTTT
+
+area cave
+    RRRRRRRR
+    R1.....R
+    RRRRRRRR
+hero moves with arrow keys
+
+when hero enters cave
+    say "It is dark in here."
+```
+
+The finished [tiny RPG](https://github.com/Sambit1110/monsoon/blob/main/examples/games/tiny-rpg.mon) in the `examples/games/` folder puts these together.
+
 Games can use pictures and sounds too. Monsoon comes with some built in:
 
 ```

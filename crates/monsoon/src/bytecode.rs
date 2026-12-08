@@ -111,6 +111,13 @@ pub enum Op {
     Background,
     /// `ground`: the constant is the picture's name or file.
     Ground(u32),
+    /// `go to cave`: the area's index.
+    GoTo(u32),
+    /// `say`: pops the value and shows it in the speech box, pausing the task until it closes.
+    Say,
+    /// `choose`: pops this many values (one list, or 2 to 6 choices), shows them in a choice box,
+    /// pausing the task until one is picked; pushes the picked value.
+    Choose(u8),
     /// Pops y, x, size; the constant is the picture's name or file; pushes the picture.
     MakePicture(u32, bool),
     /// `play sound`: the constant is the sound's name or file.
@@ -147,6 +154,11 @@ pub enum Trigger {
     Key(crate::ast::Key),
     Touches { thing: u32, other: Other },
     Clicked(u32),
+    /// `when hero enters cave`: the subject's global slot and the area's index.
+    Enters { thing: u32, area: u32 },
+    /// `when hero talks to old_man`: both global slots, and the name the speech box shows (the
+    /// second subject as written, with `_` shown as a space).
+    TalksTo { thing: u32, other: u32, speaker: String },
     Every(f64),
     Forever,
 }
@@ -167,18 +179,38 @@ pub struct Program {
     pub is_game: bool,
     /// Every picture and sound file the program names, first use only, in source order.
     pub files: Vec<FileUse>,
-    /// The map under `world`, if the program has one.
+    /// The maps of a game with a `world` block or `area` blocks, if the program has any.
     pub world: Option<World>,
 }
 
-/// A map read from a `world` block. The tile in column `c` of row `r` has `x = c`, `y = r`
-/// (both counted from 1).
+/// The maps read from a `world` block (one unnamed area) or `area` blocks, in written order,
+/// and the groups the legend makes. The area index is the written order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct World {
+    pub areas: Vec<AreaMap>,
+    pub groups: Vec<GroupInfo>,
+}
+
+/// One map. The tile in column `c` of row `r` has `x = c`, `y = r` (both counted from 1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AreaMap {
+    /// The area's name, or `""` for a `world`.
+    pub name: String,
     pub width: u32,
     pub height: u32,
     pub tiles: Vec<Tile>,
-    pub groups: Vec<GroupInfo>,
+    pub doors: Vec<Door>,
+    /// The start tile of an `area`: its first `@` in reading order, if it has one. Always
+    /// `None` for a `world`.
+    pub start: Option<(u32, u32)>,
+}
+
+/// A door digit in an area's map, at the tile `x, y` (counted from 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Door {
+    pub digit: u8,
+    pub x: u32,
+    pub y: u32,
 }
 
 /// One map character that is not empty ground.
@@ -199,7 +231,7 @@ pub struct GroupInfo {
     /// A built-in picture name, or a file name as written.
     pub picture: String,
     pub solid: bool,
-    /// True if the legend character appears exactly once in the map.
+    /// True if the legend character makes exactly one tile, counting every area.
     pub single: bool,
 }
 
@@ -269,6 +301,12 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
                     })
                 }),
                 EventTrigger::Clicked(thing) => slot(thing).map(|t| Trigger::Clicked(t as u32)),
+                EventTrigger::Enters { thing, area } => slot(thing).zip(area_index(checked, area)).map(
+                    |(t, a)| Trigger::Enters { thing: t as u32, area: a },
+                ),
+                EventTrigger::TalksTo { thing, other } => slot(thing).zip(slot(other)).map(|(t, o)| {
+                    Trigger::TalksTo { thing: t as u32, other: o as u32, speaker: other.replace('_', " ") }
+                }),
                 EventTrigger::Every(n) => Some(Trigger::Every(*n)),
                 EventTrigger::Forever => Some(Trigger::Forever),
             };
@@ -291,7 +329,8 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
                     }
                     v
                 }
-                EventTrigger::Clicked(thing) => vec![thing.clone()],
+                EventTrigger::Clicked(thing) | EventTrigger::Enters { thing, .. } => vec![thing.clone()],
+                EventTrigger::TalksTo { thing, other } => vec![thing.clone(), other.clone()],
                 _ => Vec::new(),
             };
             c.statements(body);
@@ -321,17 +360,58 @@ pub fn compile_checked(checked: &CheckedProgram) -> Result<Program, MonsoonError
     })
 }
 
-/// The tiles and groups of the map. One group per legend line, in legend order.
+/// The areas and groups of the maps. One group per legend line, in legend order.
 fn build_world(checked: &CheckedProgram, failed: &mut bool) -> Option<World> {
-    let map = checked.world.as_ref()?;
-    let count = |ch: char| {
-        map.rows
-            .iter()
-            .map(|(_, row)| row.chars().filter(|&c| c == ch).count())
-            .sum::<usize>()
-    };
+    if checked.maps.is_empty() {
+        return None;
+    }
+    // In an `area` program, an `@` makes things only in the first area that has one.
+    let is_area = checked.maps[0].name.is_some();
+    let makes_at = checked
+        .maps
+        .iter()
+        .position(|m| m.rows.iter().any(|(_, r)| r.contains('@')));
+    let mut areas = Vec::new();
+    for (index, map) in checked.maps.iter().enumerate() {
+        let mut tiles = Vec::new();
+        let mut doors = Vec::new();
+        let mut start = None;
+        let mut width = 0;
+        for (r, (_, row)) in map.rows.iter().enumerate() {
+            let columns = row.trim_end_matches(' ').chars().count();
+            for (c, ch) in row.chars().enumerate() {
+                let (x, y) = (c as u32 + 1, r as u32 + 1);
+                if ch == ' ' || ch == '.' {
+                    continue;
+                }
+                if is_area && ch.is_ascii_digit() {
+                    doors.push(Door { digit: ch as u8 - b'0', x, y });
+                    continue;
+                }
+                if is_area && ch == '@' {
+                    start.get_or_insert((x, y));
+                    if makes_at != Some(index) {
+                        continue;
+                    }
+                }
+                match checked.legend.iter().position(|l| l.ch == ch) {
+                    Some(group) => tiles.push(Tile { x, y, group: group as u32 }),
+                    None => *failed = true,
+                }
+            }
+            width = width.max(columns);
+        }
+        areas.push(AreaMap {
+            name: map.name.clone().unwrap_or_default(),
+            width: width as u32,
+            height: map.rows.len() as u32,
+            tiles,
+            doors,
+            start,
+        });
+    }
     let mut groups = Vec::new();
-    for l in &checked.legend {
+    for (i, l) in checked.legend.iter().enumerate() {
         let Some(slot) = checked.globals.iter().position(|n| *n == l.name) else {
             *failed = true;
             continue;
@@ -340,39 +420,21 @@ fn build_world(checked: &CheckedProgram, failed: &mut bool) -> Option<World> {
             Some(AssetSource::BuiltIn(p) | AssetSource::File(p)) => p.clone(),
             None => l.name.clone(),
         };
+        let made = areas.iter().flat_map(|a| &a.tiles).filter(|t| t.group as usize == i).count();
         groups.push(GroupInfo {
             name: l.name.clone(),
             slot: slot as u32,
             picture,
             solid: l.solid,
-            single: count(l.ch) == 1,
+            single: made == 1,
         });
     }
-    let mut tiles = Vec::new();
-    let mut width = 0;
-    for (r, (_, row)) in map.rows.iter().enumerate() {
-        let columns = row.trim_end_matches(' ').chars().count();
-        for (c, ch) in row.chars().enumerate() {
-            if ch == ' ' || ch == '.' {
-                continue;
-            }
-            match checked.legend.iter().position(|l| l.ch == ch) {
-                Some(group) => tiles.push(Tile {
-                    x: c as u32 + 1,
-                    y: r as u32 + 1,
-                    group: group as u32,
-                }),
-                None => *failed = true,
-            }
-        }
-        width = width.max(columns);
-    }
-    Some(World {
-        width: width as u32,
-        height: map.rows.len() as u32,
-        tiles,
-        groups,
-    })
+    Some(World { areas, groups })
+}
+
+/// The index of the `area` with this name (the order the areas are written in).
+fn area_index(checked: &CheckedProgram, name: &str) -> Option<u32> {
+    checked.maps.iter().position(|m| m.name.as_deref() == Some(name)).map(|i| i as u32)
 }
 
 /// The listing's header line for an event block.
@@ -394,6 +456,8 @@ fn event_header(trigger: &EventTrigger) -> String {
             EventOther::Thing(o) => format!("when {thing} touches {o}"),
         },
         EventTrigger::Clicked(thing) => format!("when {thing} is clicked"),
+        EventTrigger::Enters { thing, area } => format!("when {thing} enters {area}"),
+        EventTrigger::TalksTo { thing, other } => format!("when {thing} talks to {other}"),
         EventTrigger::Every(n) => {
             let shown = format_value(&Value::Number(*n));
             let unit = if *n == 1.0 { "second" } else { "seconds" };
@@ -540,6 +604,10 @@ impl<'a> Compiler<'a> {
                 let slot = self.slot(name);
                 self.emit(Op::Set(slot), line);
             }
+            StmtKind::Say(e) => {
+                self.expr(e);
+                self.emit(Op::Say, line);
+            }
             StmtKind::Print(e) => {
                 self.expr(e);
                 self.emit(Op::Print, line);
@@ -681,6 +749,12 @@ impl<'a> Compiler<'a> {
                 let c = self.source_constant(source);
                 self.emit(Op::Ground(c), line);
             }
+            StmtKind::GoTo(name) => match area_index(self.checked, name) {
+                Some(a) => {
+                    self.emit(Op::GoTo(a), line);
+                }
+                None => self.failed = true,
+            },
             StmtKind::PlaySound(source) => {
                 let c = self.source_constant(source);
                 self.emit(Op::PlaySound(c), line);
@@ -845,6 +919,12 @@ impl<'a> Compiler<'a> {
             ExprKind::Length(v) => {
                 self.expr(v);
                 self.emit(Op::Length, line);
+            }
+            ExprKind::Choose(items) => {
+                for i in items {
+                    self.expr(i);
+                }
+                self.emit(Op::Choose(items.len() as u8), line);
             }
             ExprKind::ListLit(items) => {
                 for i in items {
@@ -1041,6 +1121,9 @@ fn op_text(program: &Program, chunk: &Chunk, op: &Op) -> String {
         Op::CameraFollows => "camera follows".into(),
         Op::Background => "background".into(),
         Op::Ground(c) => format!("ground {}", constant_text(chunk, *c)),
+        Op::GoTo(a) => format!("go to area {a}"),
+        Op::Say => "say".into(),
+        Op::Choose(n) => format!("choose {n}"),
         Op::MakePicture(c, on) => format!("make picture {}{}", constant_text(chunk, *c), if *on { " on screen" } else { "" }),
         Op::PlaySound(c) => format!("play sound {}", constant_text(chunk, *c)),
         Op::PlayMusic(c) => format!("play music {}", constant_text(chunk, *c)),

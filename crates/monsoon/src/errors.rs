@@ -48,6 +48,19 @@ pub const COLOUR_UNKNOWN: &str = "`{word}` isn't a colour Monsoon knows. Colours
 pub const KEY_NAMES: &str =
     "Keys for `when` are left, right, up, down, space, or one letter, like `when a key`.";
 pub const WHEN_SHAPE: &str = "A `when` line looks like `when left key`, `when ball touches edge`, `when ball touches player` or `when ball is clicked`.";
+pub const GO_SHAPE: &str = "A `go` line looks like `go to cave`.";
+pub const ENTERS_SHAPE: &str = "An `enters` line looks like `when hero enters cave`.";
+pub const TALKS_SHAPE: &str = "A `talks to` line looks like `when hero talks to old_man`.";
+pub const SAY_WHAT: &str = "`say` needs something to say, like `say \"Hello!\"`.";
+pub const CHOOSE_IN_TEXT: &str = "`choose` works in games. In a text program, use `ask`.";
+pub const CHOOSE_WHERE: &str = "`choose` goes on the right of `=`, like `answer = choose \"Yes\", \"No\"`.";
+pub const CHOOSE_FEW: &str = "`choose` needs at least 2 choices, like `choose \"Yes\", \"No\"`, or a list of them.";
+pub const CHOOSE_MANY: &str = "`choose` can show at most 6 choices.";
+pub const CHOOSE_LIST_SIZE: &str = "`choose` needs 2 to 6 choices, but the list has {n}.";
+pub const SAY_IN_TEXT: &str = "`say` works in games. In a text program, use `print`.";
+pub const AREA_UNKNOWN: &str = "There is no area called `{name}`.";
+pub const AREA_UNKNOWN_HINT: &str = "There is no area called `{name}`. Did you mean `{suggestion}`?";
+pub const AREAS_NONE: &str = "`{word}` works with `area` maps, like `area village`, but this program has none.";
 pub const EVERY_NUMBER: &str = "`every` needs a plain number of seconds, like `every 2 seconds`.";
 pub const EVERY_POSITIVE: &str = "`every` needs a number of seconds more than 0.";
 pub const HIDE_NOT_YET: &str = "`hide` isn't part of Monsoon games yet. To take a shape off the screen, use `remove` with its name, like `remove ball`.";
@@ -95,6 +108,12 @@ pub const FILE_TOO_BIG: &str = "{file} is too big. Picture and sound files can b
 
 // Maps and legends, found while reading the program.
 pub const MAP_TWO: &str = "A program can have only one `world`.";
+pub const AREA_AND_WORLD: &str = "A program uses one `world` or several `area` maps, not both.";
+pub const AREA_NAME: &str = "`area` needs a name, like `area village`.";
+pub const AREA_TWICE: &str = "There is already an area called `{name}`, on line {line}.";
+pub const AREA_EMPTY: &str = "An `area` needs rows of map under it, indented, like `    TTTT`.";
+pub const DOOR_ALONE: &str = "Door `{d}` is only in area `{area}`. Put a `{d}` in one other area too, so the door leads somewhere.";
+pub const DOOR_MANY: &str = "Door `{d}` is in the maps too many times. Each door digit goes in exactly two areas, once in each.";
 pub const MAP_EMPTY: &str = "A `world` needs rows of map under it, indented, like `    TTTT`.";
 pub const MAP_HASH: &str = "`#` starts a note in Monsoon, so row {row} of the map can't use it. Use another character, like `W` for a wall.";
 pub const MAP_DIGIT: &str = "Row {row} of the map has `{c}`. Digits are for doors between areas, so use another character.";
@@ -116,3 +135,5 @@ pub const CAMERA_SHAPE: &str = "A `camera` line looks like `camera follows hero`
 pub const ON_SCREEN: &str = "`on` is used as `on screen`, like `label = text \"Coins: 0\" on screen at 1, 1`.";
 pub const GROUP_MANY: &str = "{name} has {n} things in it. Inside a `when` block, use `that {name}`.";
 pub const GROUP_EMPTY: &str = "There are no {name} things left in the game.";
+/// A group with no things in the current area, but some in another.
+pub const GROUP_NOT_HERE: &str = "There are no {name} things in this area.";

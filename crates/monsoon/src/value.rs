@@ -19,6 +19,21 @@ pub enum Value {
     Group(Group),
 }
 
+/// Same kind and same contents; two lists are equal only when they are the same list.
+impl PartialEq for Value {
+    fn eq(&self, other: &Value) -> bool {
+        match (self, other) {
+            (Value::Number(a), Value::Number(b)) => a == b,
+            (Value::Text(a), Value::Text(b)) => a == b,
+            (Value::Bool(a), Value::Bool(b)) => a == b,
+            (Value::List(a), Value::List(b)) => a.ptr_eq(b),
+            (Value::Thing(a), Value::Thing(b)) => a == b,
+            (Value::Group(a), Value::Group(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
 /// A legend group. Two groups are the same when their ids are.
 #[derive(Debug, Clone)]
 pub struct Group {

@@ -11,6 +11,8 @@ pub enum TokenKind {
     Eof,
     /// One row of a `world` map: the text after the map's left edge, trailing spaces kept.
     MapRow,
+    /// An `area NAME` line; the value is the area name. Its `MapRow`s follow.
+    AreaStart,
     /// The first character of a legend line like `@ is hero`; the value is that character.
     LegendChar,
 }
@@ -50,6 +52,7 @@ pub const GAME_WORDS: &[&str] = &[
     "sound",
     "music",
     "world",
+    "area",
     "solid",
     "ground",
     "camera",
@@ -62,6 +65,11 @@ pub const GAME_WORDS: &[&str] = &[
     "that",
     "on",
     "screen",
+    "go",
+    "enters",
+    "say",
+    "talks",
+    "choose",
 ];
 
 /// Every Monsoon word other than the game words and colours.

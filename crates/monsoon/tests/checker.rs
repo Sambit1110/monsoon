@@ -15,7 +15,7 @@ fn t(line: usize, message: &str, try_instead: Option<&str>) -> (usize, String, O
 
 #[test]
 fn words_from_other_languages_point_to_print() {
-    for w in ["show", "say", "echo", "puts", "display"] {
+    for w in ["show", "echo", "puts", "display"] {
         assert_eq!(
             e(&format!("{w} \"hi\"")),
             t(
@@ -25,6 +25,11 @@ fn words_from_other_languages_point_to_print() {
             )
         );
     }
+    // `say` is a Monsoon word now, for games.
+    assert_eq!(
+        e("say \"hi\""),
+        t(1, "`say` works in games. In a text program, use `print`.", None)
+    );
 }
 
 #[test]

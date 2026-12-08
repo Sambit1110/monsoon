@@ -60,6 +60,8 @@ pub enum ExprKind {
     },
     Not(Box<Expr>),
     Ask(Box<Expr>),
+    /// `choose "Yes", "No"`: shows the choices in a box and gives back the one picked.
+    Choose(Vec<Expr>),
     Random {
         from: Box<Expr>,
         to: Box<Expr>,
@@ -136,6 +138,10 @@ pub enum EventTrigger {
     Key(Key),
     Touches { thing: String, other: EventOther },
     Clicked(String),
+    /// `when hero enters cave`: the subject and the area name.
+    Enters { thing: String, area: String },
+    /// `when hero talks to old_man`: the subject and the one talked to.
+    TalksTo { thing: String, other: String },
     Every(f64),
     Forever,
 }
@@ -261,6 +267,10 @@ pub enum StmtKind {
     CameraFollows(Expr),
     /// `ground grass` or `ground "sand.png"`: the picture tiled under the whole world.
     Ground(AssetSource),
+    /// `go to cave`: the area name.
+    GoTo(String),
+    /// `say "Hello"`: shows the value in the speech box and waits until it is closed.
+    Say(Expr),
     PlaySound(AssetSource),
     PlayMusic(AssetSource),
     StopMusic,
@@ -279,10 +289,12 @@ pub enum StmtKind {
     },
 }
 
-/// The rows of a `world` map: the line `world` is on, and each row with its own line.
+/// The rows of a `world` or `area` map: the line it is on, its name (`None` for `world`), and
+/// each row with its own line.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorldMap {
     pub line: usize,
+    pub name: Option<String>,
     pub rows: Vec<(usize, String)>,
 }
 
@@ -299,6 +311,7 @@ pub struct Legend {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
     pub body: Vec<Stmt>,
-    pub world: Option<WorldMap>,
+    /// The `world` (one map) or the `area` maps, in written order.
+    pub maps: Vec<WorldMap>,
     pub legend: Vec<Legend>,
 }

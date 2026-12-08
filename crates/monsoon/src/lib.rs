@@ -1,3 +1,4 @@
+pub mod areas;
 pub mod assets;
 pub mod ast;
 pub mod bytecode;
@@ -13,6 +14,7 @@ pub mod moving;
 pub mod ops;
 pub mod parser;
 pub mod suggest;
+pub mod talk;
 pub mod terminal;
 pub mod tokenizer;
 pub mod tokens;
