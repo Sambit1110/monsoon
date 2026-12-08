@@ -170,3 +170,59 @@ fn there_are_release_notes_for_this_version() {
     let notes = read_doc(&format!("releases/{version}.md"));
     assert!(notes.contains(&format!("Monsoon {version}")), "the release notes don't name version {version}");
 }
+
+#[test]
+fn every_game_in_the_docs_runs_a_second_without_stopping() {
+    use monsoon::{assets::AssetNames, game::*};
+    let mut problems = Vec::new();
+    for file in ["README.md", "docs/games.md", "docs/built-ins.md"] {
+        for (line, block) in monsoon_blocks(&read_repo(file)) {
+            // own picture and sound files aren't there to load in a test
+            if [".png\"", ".wav\"", ".ogg\""].iter().any(|f| block.contains(f)) {
+                continue;
+            }
+            let Ok(program) = monsoon::compile::compile(&block) else { continue };
+            if !program.is_game {
+                continue;
+            }
+            let mut game = Game::with_names(&program, AssetNames::builtin(), Box::new(|| 0.0));
+            for frame in 0..60 {
+                let dt = if frame == 0 { 0.0 } else { 1.0 / 60.0 };
+                let out = game.frame(&FrameInput { dt, keys_down: vec![], clicks: vec![] });
+                if matches!(out.state, GameState::Failed(_) | GameState::Stopped) {
+                    problems.push(format!("{file}, the block on line {line}: {:?} on frame {frame}", out.state));
+                    break;
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "these docs games stop or fail in their first second:\n{}", problems.join("\n"));
+}
+
+#[test]
+fn the_docs_say_what_the_code_does() {
+    let guide = read_doc("games.md");
+    let built_ins = read_doc("built-ins.md");
+    let notes = read_doc("releases/0.2.0.md");
+    let readme = read_repo("README.md");
+    // things the docs must say
+    for (doc, name, phrase) in [
+        (&guide, "games.md", "The hero is the thing that `moves with arrow keys`"),
+        (&readme, "README.md", "Doors carry the thing that `moves with arrow keys`"),
+        (&guide, "games.md", "already touching the edge"),
+        (&guide, "games.md", "in a `talks to` block"),
+    ] {
+        assert!(doc.contains(phrase), "{name} should say: {phrase}");
+    }
+    // things that aren't true
+    for (doc, name, phrase) in [
+        (&guide, "games.md", "face the way they go"),
+        (&built_ins, "built-ins.md", "face the way they are going"),
+        (&guide, "games.md", "sets what's under everything"),
+        (&guide, "games.md", "moves and has events"),
+        (&notes, "releases/0.2.0.md", "the keys, the mouse"),
+        (&notes, "releases/0.2.0.md", "like `size`"),
+    ] {
+        assert!(!doc.contains(phrase), "{name} says something that isn't true: {phrase}");
+    }
+}

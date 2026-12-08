@@ -4,7 +4,7 @@ Monsoon comes with pictures and sounds you can use straight away, with nothing t
 
 ## Characters
 
-Characters bob up and down when they move, and turn to face the way they are going.
+Characters bob up and down when they move, and turn to face left or right.
 
 <table>
 <tr>

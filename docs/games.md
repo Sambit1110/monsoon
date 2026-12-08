@@ -96,19 +96,25 @@ when ball is clicked
 
 - `when … key` runs when a key is pressed: `left`, `right`, `up`, `down`, `space`, or a letter, like `when w key`. Holding the key down runs it again about 8 times a second.
 - `when … is clicked` runs when the player clicks a shape with the mouse.
-- `when … touches …` runs once each time two things start to touch. `touches edge` means touching the edge of the screen (or the world).
+- `when … touches …` runs once each time two things start to touch. `touches edge` means touching the edge of the screen (or the world). Something in the top row, the bottom row or a side column is already touching the edge, so start things a little way in.
 
 ```monsoon
 background black
 player = square blue at 10.5, 14
-star = circle yellow at 10.5, 1
+star = circle yellow size 0.8 at 10.5, 2
+
+when left key
+    move player left 1
+
+when right key
+    move player right 1
 
 forever
     move star down 0.1
 
 when star touches player
     print "Caught it!"
-    move star to 10.5, 1
+    move star to 10.5, 2
 
 when star touches edge
     print "Missed!"
@@ -156,7 +162,7 @@ when hero touches chest
 - `play sound` plays a built-in sound, or your own WAV or OGG file in quotes.
 - `play music "song.ogg"` plays your own music over and over, and `stop music` ends it. Monsoon has no built-in music yet.
 
-Characters, like `knight`, bob up and down when they move and turn to face the way they go.
+Characters, like `knight`, bob up and down when they move and turn to face left or right.
 
 See every picture and sound on the [built-ins page](built-ins.md).
 
@@ -178,7 +184,7 @@ world
 - `world` starts the map. Each indented line under it is one row. `.` and spaces are empty ground.
 - A **legend line** like `c is coin` says what a letter means. If the name is a built-in picture, that picture is used. Otherwise, add the picture: `@ is hero, picture knight`.
 - `, solid` makes things block movement. The edges of the world are solid too, and things slide along walls instead of sticking.
-- `ground grass` sets what's under everything. Grass is the ground unless you choose another, like `ground dirt`, `ground path` or `ground floor`.
+- `ground dirt` sets what's under the map. Grass is the ground unless you choose another, like `ground dirt`, `ground path` or `ground floor`. In a game with several areas, it sets the ground of the area the hero is in.
 
 A world can be bigger than the screen. Use the camera (see [The camera](#the-camera)) to follow the hero around it.
 
@@ -280,7 +286,7 @@ when hero talks to old_man
         say "The cave to the east is full of slimes."
 ```
 
-- `say` shows a speech box at the bottom of the screen with the speaker's name. The player presses space to close it.
+- `say` shows a speech box at the bottom of the screen. The player presses space to close it. When `say` is in a `talks to` block, the box also shows the speaker's name, like "old man".
 - `choose` shows buttons. The player picks one with the arrow keys and space, or the mouse, and `choose` gives back the chosen words.
 - While a speech box or the buttons are up, the whole game waits.
 
@@ -310,6 +316,7 @@ when space key
     go to village
 ```
 
+- The hero is the thing that `moves with arrow keys` (or `wasd keys`). Doors and `go to` carry only the hero, so a thing you move with `when … key` blocks doesn't go through doors.
 - The game starts in the first area.
 - The hero arrives beside the door, on the side they are facing if it is free.
 - Legend lines work in every area.
@@ -317,7 +324,7 @@ when space key
 - `when hero enters cave` runs when the hero arrives in that area.
 - Areas remember: a coin you picked up stays gone when you come back, and names like `score` keep their values everywhere.
 
-Only the area the hero is in moves and has events. The others wait for you to come back.
+Only the things in the hero's area move, touch and talk. Things in the other areas wait for you to come back. Key, `every` and `forever` blocks run wherever the hero is.
 
 ## Words you can't use as names
 

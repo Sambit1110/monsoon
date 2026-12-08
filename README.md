@@ -127,7 +127,7 @@ when hero talks to old_man
         say "The cave to the east is full of slimes."
 ```
 
-A game can have more than one map. Each `area` has a name, and a digit in a map is a door. Put the same digit in two areas and the hero walks between them. `go to cave` also takes the hero there, and `when hero enters cave` runs when they arrive:
+A game can have more than one map. Each `area` has a name, and a digit in a map is a door. Put the same digit in two areas and the hero walks between them. Doors carry the thing that `moves with arrow keys`. `go to cave` also takes the hero there, and `when hero enters cave` runs when they arrive:
 
 ```monsoon
 T is tree, solid
