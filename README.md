@@ -2,7 +2,7 @@
 
 Monsoon is a simple programming language for you my pookies (oh and you can make games with it too)
 
-```text
+```monsoon
 secret = random 1 to 10
 guess = ask "Guess my number"
 
@@ -32,11 +32,13 @@ On Windows, paste this into PowerShell:
 irm https://raw.githubusercontent.com/Sambit1110/monsoon/main/install.ps1 | iex
 ```
 
+On Linux, games need a desktop, because they open a window. Text programs work anywhere.
+
 ### Your first program
 
 Open a new terminal (so it picks up the new `monsoon` command). In any text editor, make a file called `hello.mon` that contains this one line:
 
-```
+```monsoon
 print "Hello, world!"
 ```
 
@@ -46,7 +48,7 @@ Then run it from the folder where you saved it:
 monsoon run hello.mon
 ```
 
-More programs to try are in the [`examples/`](https://github.com/Sambit1110/monsoon/tree/main/examples) folder on GitHub. Copy one into a file, or clone the repo. To find mistakes in your `hello.mon` without running it:
+More programs to try are in the [`examples/`](examples) folder. Copy one into a file, or clone the repo. To find mistakes in your `hello.mon` without running it:
 
 ```bash
 monsoon check hello.mon
@@ -60,11 +62,11 @@ monsoon bytecode hello.mon
 
 ### Make a game
 
-Monsoon is also for making games. Games arrive in Monsoon 0.2.0, which isn't released yet. Monsoon 0.1.0 can't run them, so this section is for when 0.2.0 comes out.
+Monsoon is also for making games.
 
 Save this as `move-a-ball.mon`:
 
-```
+```monsoon
 # Move a ball with the arrow keys. Each press moves it one tile.
 background black
 ball = circle red
@@ -92,7 +94,7 @@ A window opens with a red ball in it. Press the arrow keys to move the ball. Pre
 
 A game can also have a world drawn as a map. Each letter in the map is a thing, and the lines above the map say what the letters mean:
 
-```
+```monsoon
 T is tree, solid
 c is coin
 @ is hero, picture knight
@@ -108,7 +110,7 @@ camera follows hero
 
 People can talk. Stand next to the old man, face him and press space, and the game starts the `when` block. `say` shows a speech box, and `choose` shows buttons (up and down move, space picks):
 
-```
+```monsoon
 T is tree, solid
 @ is hero, picture knight
 o is old_man
@@ -127,7 +129,7 @@ when hero talks to old_man
 
 A game can have more than one map. Each `area` has a name, and a digit in a map is a door. Put the same digit in two areas and the hero walks between them. `go to cave` also takes the hero there, and `when hero enters cave` runs when they arrive:
 
-```
+```monsoon
 T is tree, solid
 R is rock, solid
 @ is hero, picture knight
@@ -146,13 +148,17 @@ when hero enters cave
     say "It is dark in here."
 ```
 
-The finished [tiny RPG](https://github.com/Sambit1110/monsoon/blob/main/examples/games/tiny-rpg.mon) in the `examples/games/` folder puts these together.
+The finished [tiny RPG](examples/games/tiny-rpg.mon) in the `examples/games/` folder puts these together.
 
 Games can use pictures and sounds too. Monsoon comes with some built in:
 
-```
+```monsoon
 hero = picture knight at 10.5, 8
 play sound coin
 ```
 
-More games are in the [`examples/games/`](https://github.com/Sambit1110/monsoon/tree/main/examples/games) folder on GitHub.
+More games are in the [`examples/games/`](examples/games) folder.
+
+Learn every game word: [the games guide](docs/games.md).
+
+See every built-in picture and sound: [built-ins](docs/built-ins.md).

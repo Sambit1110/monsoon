@@ -80,3 +80,86 @@ fn the_built_ins_page_shows_every_picture_and_sound() {
         assert!(page.contains(&format!("`{name}`")), "built-ins.md doesn't list the colour `{name}`");
     }
 }
+
+/// Every ```monsoon fenced block in a Markdown file, with its 1-based start line.
+fn monsoon_blocks(markdown: &str) -> Vec<(usize, String)> {
+    enum State {
+        Outside,
+        Monsoon(usize, String),
+        Other,
+    }
+    let mut blocks = Vec::new();
+    let mut state = State::Outside;
+    for (i, line) in markdown.lines().enumerate() {
+        let fence = line.trim_start().starts_with("```");
+        state = match state {
+            State::Outside if line.trim() == "```monsoon" => State::Monsoon(i + 1, String::new()),
+            State::Outside if fence => State::Other,
+            State::Outside => State::Outside,
+            State::Monsoon(start, text) if fence => {
+                blocks.push((start, text));
+                State::Outside
+            }
+            State::Monsoon(start, mut text) => {
+                text.push_str(line);
+                text.push('\n');
+                State::Monsoon(start, text)
+            }
+            State::Other if fence => State::Outside,
+            State::Other => State::Other,
+        };
+    }
+    blocks
+}
+
+fn read_repo(rel: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel);
+    std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("can't read {rel}"))
+}
+
+#[test]
+fn monsoon_blocks_finds_fenced_code() {
+    let md = "Intro\n```monsoon\nprint 1\n```\n```bash\nmonsoon run a.mon\n```\n```text\n1\n```\n";
+    assert_eq!(monsoon_blocks(md), vec![(2, "print 1\n".to_string())]);
+}
+
+#[test]
+fn every_monsoon_block_in_the_docs_checks() {
+    let mut problems = Vec::new();
+    for file in ["README.md", "docs/games.md", "docs/built-ins.md"] {
+        for (line, block) in monsoon_blocks(&read_repo(file)) {
+            if let Err(e) = monsoon::compile::check_source(&block) {
+                problems.push(format!("{file}, the block on line {line}: {e:?}"));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "these docs examples don't check:\n{}", problems.join("\n"));
+}
+
+#[test]
+fn the_guide_teaches_every_game_word() {
+    let guide = read_doc("games.md");
+    let code: String = monsoon_blocks(&guide).into_iter().map(|(_, b)| b).collect();
+    let words: Vec<&str> = code.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').collect();
+    let missing: Vec<&str> = monsoon::tokens::GAME_WORDS
+        .iter()
+        .copied()
+        .filter(|w| !words.contains(w) && !guide.contains(&format!("`{w}`")))
+        .collect();
+    assert!(missing.is_empty(), "docs/games.md never teaches: {}", missing.join(", "));
+}
+
+#[test]
+fn the_readme_does_not_call_games_unreleased() {
+    let readme = read_repo("README.md");
+    for phrase in ["isn't released yet", "can't run them"] {
+        assert!(!readme.contains(phrase), "README.md still says games are unreleased: \"{phrase}\"");
+    }
+}
+
+#[test]
+fn the_readme_links_the_guide_and_built_ins() {
+    let readme = read_repo("README.md");
+    assert!(readme.contains("](docs/games.md)"), "README.md doesn't link the games guide");
+    assert!(readme.contains("](docs/built-ins.md)"), "README.md doesn't link the built-ins page");
+}
