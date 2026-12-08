@@ -76,6 +76,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -87,10 +88,16 @@ jobs:
           case "$TAG" in
             *-test.*) flags="--prerelease --latest=false" ;;
           esac
+          notes="docs/releases/$TAG.md"
+          if [ -f "$notes" ]; then
+            set -- --notes-file "$notes"
+          else
+            set -- --notes "Monsoon $TAG. Install with the one-line command in the README."
+          fi
           gh release create "$TAG" dist/monsoon-* \
             --repo "${{ github.repository }}" \
             --title "Monsoon $TAG" \
-            --notes "Monsoon $TAG. Install with the one-line command in the README." \
+            "$@" \
             $flags
 
   install-test:
@@ -111,6 +118,7 @@ jobs:
           MONSOON_VERSION="$TAG" sh install.sh
           "$HOME/.monsoon/bin/monsoon" --version
           "$HOME/.monsoon/bin/monsoon" run examples/hello.mon
+          "$HOME/.monsoon/bin/monsoon" check examples/games/tiny-rpg.mon
       - name: Install (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -129,6 +137,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "monsoon --version failed" }
           & $exe run examples/hello.mon
           if ($LASTEXITCODE -ne 0) { throw "monsoon run failed" }
+          & $exe check examples/games/tiny-rpg.mon
+          if ($LASTEXITCODE -ne 0) { throw "monsoon check of the tiny RPG failed" }
       - name: Install (Windows, the way the README does it)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -143,3 +153,5 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "monsoon --version failed" }
           & $exe run examples/hello.mon
           if ($LASTEXITCODE -ne 0) { throw "monsoon run failed" }
+          & $exe check examples/games/tiny-rpg.mon
+          if ($LASTEXITCODE -ne 0) { throw "monsoon check of the tiny RPG failed" }

@@ -163,3 +163,10 @@ fn the_readme_links_the_guide_and_built_ins() {
     assert!(readme.contains("](docs/games.md)"), "README.md doesn't link the games guide");
     assert!(readme.contains("](docs/built-ins.md)"), "README.md doesn't link the built-ins page");
 }
+
+#[test]
+fn there_are_release_notes_for_this_version() {
+    let version = env!("CARGO_PKG_VERSION");
+    let notes = read_doc(&format!("releases/{version}.md"));
+    assert!(notes.contains(&format!("Monsoon {version}")), "the release notes don't name version {version}");
+}
