@@ -112,7 +112,7 @@ fn runs_hello_example() {
 #[test]
 fn version_and_usage() {
     let v = run(&["--version"], b"");
-    assert_eq!((v.out().as_str(), v.code), ("0.1.0\n", 0));
+    assert_eq!((v.out().as_str(), v.code), ("0.2.0\n", 0));
 
     let none = run(&[], b"");
     assert_eq!(none.out(), format!("{}\n", monsoon::cli::USAGE));

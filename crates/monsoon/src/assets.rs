@@ -252,6 +252,28 @@ pub struct Rgba {
     pub pixels: Vec<u8>,
 }
 
+/// How many times bigger the docs show each built-in picture.
+pub const DOCS_PICTURE_SCALE: u32 = 4;
+
+/// The picture made `times` times bigger: each pixel becomes a `times × times`
+/// block with exactly the same RGBA bytes, so it stays crisp.
+pub fn scaled(picture: &Rgba, times: u32) -> Rgba {
+    let (w, t) = (picture.width as usize, times as usize);
+    let mut pixels = Vec::with_capacity(picture.pixels.len() * t * t);
+    for row in picture.pixels.chunks_exact(w * 4) {
+        let mut wide = Vec::with_capacity(row.len() * t);
+        for px in row.chunks_exact(4) {
+            for _ in 0..t {
+                wide.extend_from_slice(px);
+            }
+        }
+        for _ in 0..t {
+            pixels.extend_from_slice(&wide);
+        }
+    }
+    Rgba { width: picture.width * times, height: picture.height * times, pixels }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum AssetError {
     Broken,
