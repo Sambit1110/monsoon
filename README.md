@@ -22,7 +22,7 @@ Save it as `knight-and-slime.mon`, install Monsoon (below), and run `monsoon run
 
 ### The same game in Python
 
-Here is the same game in Python with pygame, a popular way to make games in Python. It is 27 lines to Monsoon's 9 (leaving out blank lines and notes), and it still has no pictures or sound. Python has none built in, so you would have to find picture and sound files and load them yourself. Here the knight is a grey square, the slime a green circle and the coin a yellow one.
+Here is the same game in Python with pygame, a popular way to make games in Python. It is 29 lines to Monsoon's 9 (leaving out blank lines and notes), and it still has no pictures or sound. Python has none built in, so you would have to find picture and sound files and load them yourself. Here the knight is a grey square, the slime a green circle and the coin a yellow one.
 
 ```python
 import random
@@ -30,10 +30,10 @@ import pygame
 
 TILE = 32
 pygame.init()
-screen = pygame.display.set_mode((20 * TILE, 16 * TILE))
+screen = pygame.display.set_mode((20 * TILE, 15 * TILE))
 clock = pygame.time.Clock()
 
-hero = pygame.Vector2(10, 8)
+hero = pygame.Vector2(10.5, 8)
 slime = pygame.Vector2(3, 3)
 coin = pygame.Vector2(16, 4)
 
@@ -45,8 +45,10 @@ while running:
             running = False
 
     keys = pygame.key.get_pressed()
-    hero.x += (keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]) * 8 * dt
-    hero.y += (keys[pygame.K_DOWN] - keys[pygame.K_UP]) * 8 * dt
+    hero.x += (keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]) * 3 * dt
+    hero.y += (keys[pygame.K_DOWN] - keys[pygame.K_UP]) * 3 * dt
+    hero.x = pygame.math.clamp(hero.x, 0.5, 19.5)
+    hero.y = pygame.math.clamp(hero.y, 0.5, 14.5)
     slime.move_towards_ip(hero, 3 * dt)
 
     if hero.distance_to(coin) < 1:

@@ -238,7 +238,6 @@ fn the_readme_opens_with_the_game_and_its_code() {
     assert_eq!(first_block.trim_end(), game.trim_end(), "the first monsoon block is the knight and slime game");
 }
 
-
 #[test]
 fn the_readme_compares_with_python() {
     let readme = read_repo("README.md");
@@ -257,4 +256,22 @@ fn the_vscode_listing_has_a_real_screenshot() {
     assert!(listing.contains("https://raw.githubusercontent.com/Sambit1110/monsoon/main/docs/media/vscode.png"));
     let png = std::fs::read(docs_dir().join("media/vscode.png")).expect("docs/media/vscode.png");
     assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+}
+
+#[test]
+fn the_python_version_is_the_same_game_and_counted_honestly() {
+    let readme = read_repo("README.md");
+    let start = readme.find("```python\n").expect("a python block") + "```python\n".len();
+    let python = &readme[start..start + readme[start..].find("```").unwrap()];
+    // Monsoon's screen is 20 by 15 tiles, things move 3 tiles a second, and the knight stays on the screen.
+    for must in ["(20 * TILE, 15 * TILE)", "* 3 * dt", "pygame.math.clamp(hero.x", "pygame.math.clamp(hero.y"] {
+        assert!(python.contains(must), "the Python version has `{must}`");
+    }
+    let count = |code: &str, note: &str| {
+        code.lines().filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with(note)).count()
+    };
+    let game = read_repo("examples/games/knight-and-slime.mon");
+    let claim = format!("It is {} lines to Monsoon's {}", count(python, "#"), count(&game, "#"));
+    assert!(readme.contains(&claim), "README should say: {claim}");
+    assert!(readme.contains("Save it as `knight-and-slime.mon`"));
 }
