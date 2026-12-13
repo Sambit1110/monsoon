@@ -2,9 +2,7 @@
 
 Monsoon is a simple programming language for you my pookies (oh and you can make games with it too)
 
-<p align="center"><img src="docs/media/knight-and-slime.gif" alt="A knight walks on grass and collects coins while a green slime chases him" width="640"></p>
-
-That whole game is these lines of Monsoon:
+Here is a whole game in Monsoon. A knight collects coins while a slime chases him:
 
 ```monsoon
 # Walk the knight to the coins with the arrow keys. The slime is coming!

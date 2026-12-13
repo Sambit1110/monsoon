@@ -228,15 +228,13 @@ fn the_docs_say_what_the_code_does() {
 }
 
 #[test]
-fn the_readme_opens_with_the_game_gif_and_its_code() {
+fn the_readme_opens_with_the_game_and_its_code() {
     let readme = read_repo("README.md");
     let game = read_repo("examples/games/knight-and-slime.mon");
     assert!(readme.starts_with(
         "# Monsoon\n\nMonsoon is a simple programming language for you my pookies (oh and you can make games with it too)\n"
     ));
-    let gif = readme.find("docs/media/knight-and-slime.gif").expect("README shows the GIF");
-    let (block_line, first_block) = monsoon_blocks(&readme).into_iter().next().expect("a monsoon block");
-    assert_eq!(first_block.trim_end(), game.trim_end(), "the first monsoon block is the GIF game");
-    let block_start: usize = readme.lines().take(block_line.saturating_sub(1)).map(|l| l.len() + 1).sum();
-    assert!(gif < block_start, "the GIF comes before its code");
+    let (_, first_block) = monsoon_blocks(&readme).into_iter().next().expect("a monsoon block");
+    assert_eq!(first_block.trim_end(), game.trim_end(), "the first monsoon block is the knight and slime game");
 }
+
