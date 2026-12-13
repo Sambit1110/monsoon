@@ -24,10 +24,10 @@ npm install
 npm run package
 ```
 
-That makes `monsoon-0.1.0.vsix`. Install it into VS Code with:
+That makes `monsoon-0.2.0.vsix`. Install it into VS Code with:
 
 ```bash
-code --install-extension monsoon-0.1.0.vsix
+code --install-extension monsoon-0.2.0.vsix
 ```
 
 Then open any `.mon` file.
