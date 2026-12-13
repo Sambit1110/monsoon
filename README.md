@@ -2,19 +2,25 @@
 
 Monsoon is a simple programming language for you my pookies (oh and you can make games with it too)
 
+<p align="center"><img src="docs/media/knight-and-slime.gif" alt="A knight walks on grass and collects coins while a green slime chases him" width="640"></p>
+
+That whole game is these lines of Monsoon:
+
 ```monsoon
-secret = random 1 to 10
-guess = ask "Guess my number"
+# Walk the knight to the coins with the arrow keys. The slime is coming!
+ground grass
+hero = picture knight
+hero moves with arrow keys
+slime = picture slime at 3, 3
+slime chases hero
+coin = picture coin at 16, 4
 
-repeat until guess is secret
-    if guess is more than secret
-        print "Too high"
-    else
-        print "Too low"
-    guess = ask "Guess again"
-
-print "You got it!"
+when hero touches coin
+    play sound coin
+    move coin to random 2 to 19, random 2 to 14
 ```
+
+Save it as `knight-and-slime.mon`, install Monsoon (below), and run `monsoon run knight-and-slime.mon`. Walk with the arrow keys; Esc closes the window.
 
 ## Try it
 
@@ -46,6 +52,22 @@ Then run it from the folder where you saved it:
 
 ```bash
 monsoon run hello.mon
+```
+
+Programs don't need a window. This one asks you to guess a number:
+
+```monsoon
+secret = random 1 to 10
+guess = ask "Guess my number"
+
+repeat until guess is secret
+    if guess is more than secret
+        print "Too high"
+    else
+        print "Too low"
+    guess = ask "Guess again"
+
+print "You got it!"
 ```
 
 More programs to try are in the [`examples/`](examples) folder. Copy one into a file, or clone the repo. To find mistakes in your `hello.mon` without running it:
