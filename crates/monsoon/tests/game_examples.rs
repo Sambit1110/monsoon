@@ -516,3 +516,26 @@ fn tiny_rpg_without_the_sword_ends() {
         ])
     );
 }
+
+#[test]
+fn knight_and_slime_runs_and_the_slime_chases() {
+    let program = load("knight-and-slime");
+    let mut game = new_game(&program);
+    let pictures = |out: &FrameOutput| -> Vec<(f64, f64)> {
+        out.draw
+            .iter()
+            .filter_map(|d| match d {
+                DrawItem::Picture { x, y, .. } => Some((*x, *y)),
+                _ => None,
+            })
+            .collect()
+    };
+    let start = pictures(&tick(&mut game, 1.0 / 60.0, &[]));
+    let mut last = tick(&mut game, 1.0 / 60.0, &[]);
+    for _ in 0..120 {
+        last = tick(&mut game, 1.0 / 60.0, &[]);
+        not_failed(&last, "knight-and-slime");
+    }
+    assert_eq!(last.state, GameState::Running);
+    assert_ne!(pictures(&last), start, "with no keys held, the slime still moves");
+}

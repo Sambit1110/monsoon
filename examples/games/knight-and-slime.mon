@@ -1,0 +1,11 @@
+# Walk the knight to the coins with the arrow keys. The slime is coming!
+ground grass
+hero = picture knight
+hero moves with arrow keys
+slime = picture slime at 3, 3
+slime chases hero
+coin = picture coin at 16, 4
+
+when hero touches coin
+    play sound coin
+    move coin to random 2 to 19, random 2 to 14

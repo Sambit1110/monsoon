@@ -226,3 +226,52 @@ fn the_docs_say_what_the_code_does() {
         assert!(!doc.contains(phrase), "{name} says something that isn't true: {phrase}");
     }
 }
+
+#[test]
+fn the_readme_opens_with_the_game_and_its_code() {
+    let readme = read_repo("README.md");
+    let game = read_repo("examples/games/knight-and-slime.mon");
+    assert!(readme.starts_with(
+        "# Monsoon\n\nMonsoon is a simple programming language for you my pookies (oh and you can make games with it too)\n"
+    ));
+    let (_, first_block) = monsoon_blocks(&readme).into_iter().next().expect("a monsoon block");
+    assert_eq!(first_block.trim_end(), game.trim_end(), "the first monsoon block is the knight and slime game");
+}
+
+#[test]
+fn the_readme_compares_with_python() {
+    let readme = read_repo("README.md");
+    assert!(readme.contains("### The same game in Python"));
+    let start = readme.find("```python\n").expect("a python block") + "```python\n".len();
+    let python = &readme[start..start + readme[start..].find("```").unwrap()];
+    for must in ["import pygame", "pygame.event.get()", "clock.tick("] {
+        assert!(python.contains(must), "the Python version has `{must}`");
+    }
+}
+
+#[test]
+fn the_vscode_listing_has_a_real_screenshot() {
+    let listing = read_repo("editors/vscode/README.md");
+    assert!(!listing.contains("Screenshot coming soon"));
+    assert!(listing.contains("https://raw.githubusercontent.com/Sambit1110/monsoon/main/docs/media/vscode.png"));
+    let png = std::fs::read(docs_dir().join("media/vscode.png")).expect("docs/media/vscode.png");
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+}
+
+#[test]
+fn the_python_version_is_the_same_game_and_counted_honestly() {
+    let readme = read_repo("README.md");
+    let start = readme.find("```python\n").expect("a python block") + "```python\n".len();
+    let python = &readme[start..start + readme[start..].find("```").unwrap()];
+    // Monsoon's screen is 20 by 15 tiles, things move 3 tiles a second, and the knight stays on the screen.
+    for must in ["(20 * TILE, 15 * TILE)", "* 3 * dt", "pygame.math.clamp(hero.x", "pygame.math.clamp(hero.y"] {
+        assert!(python.contains(must), "the Python version has `{must}`");
+    }
+    let count = |code: &str, note: &str| {
+        code.lines().filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with(note)).count()
+    };
+    let game = read_repo("examples/games/knight-and-slime.mon");
+    let claim = format!("It is {} lines to Monsoon's {}", count(python, "#"), count(&game, "#"));
+    assert!(readme.contains(&claim), "README should say: {claim}");
+    assert!(readme.contains("Save it as `knight-and-slime.mon`"));
+}

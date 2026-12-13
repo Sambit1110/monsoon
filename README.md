@@ -2,18 +2,65 @@
 
 Monsoon is a simple programming language for you my pookies (oh and you can make games with it too)
 
+Here is a whole game in Monsoon. A knight collects coins while a slime chases him:
+
 ```monsoon
-secret = random 1 to 10
-guess = ask "Guess my number"
+# Walk the knight to the coins with the arrow keys. The slime is coming!
+ground grass
+hero = picture knight
+hero moves with arrow keys
+slime = picture slime at 3, 3
+slime chases hero
+coin = picture coin at 16, 4
 
-repeat until guess is secret
-    if guess is more than secret
-        print "Too high"
-    else
-        print "Too low"
-    guess = ask "Guess again"
+when hero touches coin
+    play sound coin
+    move coin to random 2 to 19, random 2 to 14
+```
 
-print "You got it!"
+Save it as `knight-and-slime.mon`, install Monsoon (below), and run `monsoon run knight-and-slime.mon`. Walk with the arrow keys; Esc closes the window.
+
+### The same game in Python
+
+Here is the same game in Python with pygame, a popular way to make games in Python. It is 29 lines to Monsoon's 9 (leaving out blank lines and notes), and it still has no pictures or sound. Python has none built in, so you would have to find picture and sound files and load them yourself. Here the knight is a grey square, the slime a green circle and the coin a yellow one.
+
+```python
+import random
+import pygame
+
+TILE = 32
+pygame.init()
+screen = pygame.display.set_mode((20 * TILE, 15 * TILE))
+clock = pygame.time.Clock()
+
+hero = pygame.Vector2(10.5, 8)
+slime = pygame.Vector2(3, 3)
+coin = pygame.Vector2(16, 4)
+
+running = True
+while running:
+    dt = clock.tick(60) / 1000
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT:
+            running = False
+
+    keys = pygame.key.get_pressed()
+    hero.x += (keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]) * 3 * dt
+    hero.y += (keys[pygame.K_DOWN] - keys[pygame.K_UP]) * 3 * dt
+    hero.x = pygame.math.clamp(hero.x, 0.5, 19.5)
+    hero.y = pygame.math.clamp(hero.y, 0.5, 14.5)
+    slime.move_towards_ip(hero, 3 * dt)
+
+    if hero.distance_to(coin) < 1:
+        coin.update(random.randint(2, 19), random.randint(2, 14))
+
+    screen.fill("forestgreen")
+    pygame.draw.circle(screen, "gold", coin * TILE, TILE / 3)
+    pygame.draw.circle(screen, "limegreen", slime * TILE, TILE / 2)
+    pygame.draw.rect(screen, "silver", (hero * TILE - (TILE / 2, TILE / 2), (TILE, TILE)))
+    pygame.display.flip()
+
+pygame.quit()
 ```
 
 ## Try it
@@ -46,6 +93,22 @@ Then run it from the folder where you saved it:
 
 ```bash
 monsoon run hello.mon
+```
+
+Programs don't need a window. This one asks you to guess a number:
+
+```monsoon
+secret = random 1 to 10
+guess = ask "Guess my number"
+
+repeat until guess is secret
+    if guess is more than secret
+        print "Too high"
+    else
+        print "Too low"
+    guess = ask "Guess again"
+
+print "You got it!"
 ```
 
 More programs to try are in the [`examples/`](examples) folder. Copy one into a file, or clone the repo. To find mistakes in your `hello.mon` without running it:

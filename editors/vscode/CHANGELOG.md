@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- A screenshot on the listing, and the description says games.
+
 ## 0.2.0
 
 - Colours every game word in Monsoon 0.2.0: pictures and sounds (`picture`, `play`, `sound`, `music`), worlds (`world`, `solid`, `ground`), behaviours (`moves`, `chases`, `follows`, `wanders`, `stops`, `speed`), the camera (`camera`, `on`, `screen`), groups (`that`), talking (`say`, `choose`, `talks`) and areas (`area`, `go`, `enters`).
