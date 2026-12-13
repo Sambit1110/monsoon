@@ -238,3 +238,14 @@ fn the_readme_opens_with_the_game_and_its_code() {
     assert_eq!(first_block.trim_end(), game.trim_end(), "the first monsoon block is the knight and slime game");
 }
 
+
+#[test]
+fn the_readme_compares_with_python() {
+    let readme = read_repo("README.md");
+    assert!(readme.contains("### The same game in Python"));
+    let start = readme.find("```python\n").expect("a python block") + "```python\n".len();
+    let python = &readme[start..start + readme[start..].find("```").unwrap()];
+    for must in ["import pygame", "pygame.event.get()", "clock.tick("] {
+        assert!(python.contains(must), "the Python version has `{must}`");
+    }
+}

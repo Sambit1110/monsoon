@@ -20,6 +20,47 @@ when hero touches coin
 
 Save it as `knight-and-slime.mon`, install Monsoon (below), and run `monsoon run knight-and-slime.mon`. Walk with the arrow keys; Esc closes the window.
 
+### The same game in Python
+
+Here is the same game in Python with pygame, a popular way to make games in Python. It is 27 lines to Monsoon's 9 (leaving out blank lines and notes), and it still has no pictures or sound. Python has none built in, so you would have to find picture and sound files and load them yourself. Here the knight is a grey square, the slime a green circle and the coin a yellow one.
+
+```python
+import random
+import pygame
+
+TILE = 32
+pygame.init()
+screen = pygame.display.set_mode((20 * TILE, 16 * TILE))
+clock = pygame.time.Clock()
+
+hero = pygame.Vector2(10, 8)
+slime = pygame.Vector2(3, 3)
+coin = pygame.Vector2(16, 4)
+
+running = True
+while running:
+    dt = clock.tick(60) / 1000
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT:
+            running = False
+
+    keys = pygame.key.get_pressed()
+    hero.x += (keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]) * 8 * dt
+    hero.y += (keys[pygame.K_DOWN] - keys[pygame.K_UP]) * 8 * dt
+    slime.move_towards_ip(hero, 3 * dt)
+
+    if hero.distance_to(coin) < 1:
+        coin.update(random.randint(2, 19), random.randint(2, 14))
+
+    screen.fill("forestgreen")
+    pygame.draw.circle(screen, "gold", coin * TILE, TILE / 3)
+    pygame.draw.circle(screen, "limegreen", slime * TILE, TILE / 2)
+    pygame.draw.rect(screen, "silver", (hero * TILE - (TILE / 2, TILE / 2), (TILE, TILE)))
+    pygame.display.flip()
+
+pygame.quit()
+```
+
 ## Try it
 
 Monsoon has its own compiler and virtual machine, so there is nothing else to install first.
