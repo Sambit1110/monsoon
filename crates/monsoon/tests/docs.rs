@@ -249,3 +249,12 @@ fn the_readme_compares_with_python() {
         assert!(python.contains(must), "the Python version has `{must}`");
     }
 }
+
+#[test]
+fn the_vscode_listing_has_a_real_screenshot() {
+    let listing = read_repo("editors/vscode/README.md");
+    assert!(!listing.contains("Screenshot coming soon"));
+    assert!(listing.contains("https://raw.githubusercontent.com/Sambit1110/monsoon/main/docs/media/vscode.png"));
+    let png = std::fs::read(docs_dir().join("media/vscode.png")).expect("docs/media/vscode.png");
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+}

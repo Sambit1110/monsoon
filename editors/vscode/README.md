@@ -1,8 +1,8 @@
 # Monsoon for VS Code
 
-Colours and a Run button for [Monsoon](https://github.com/Sambit1110/monsoon) programs (`.mon` files).
+Colours and a Run button for [Monsoon](https://github.com/Sambit1110/monsoon) programs and games (`.mon` files).
 
-*Screenshot coming soon: `guess-the-number.mon` open in VS Code, with the ▶ button in the top right.*
+![A Monsoon game open in VS Code, coloured, with the ▶ Run button in the top right](https://raw.githubusercontent.com/Sambit1110/monsoon/main/docs/media/vscode.png)
 
 ## What it does
 
@@ -24,10 +24,10 @@ npm install
 npm run package
 ```
 
-That makes `monsoon-0.2.0.vsix`. Install it into VS Code with:
+That makes `monsoon-0.2.1.vsix`. Install it into VS Code with:
 
 ```bash
-code --install-extension monsoon-0.2.0.vsix
+code --install-extension monsoon-0.2.1.vsix
 ```
 
 Then open any `.mon` file.

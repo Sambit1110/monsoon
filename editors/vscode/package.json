@@ -1,8 +1,8 @@
 {
   "name": "monsoon",
   "displayName": "Monsoon",
-  "description": "Colours and a Run button for Monsoon (.mon) programs.",
-  "version": "0.2.0",
+  "description": "Colours and a Run button for Monsoon (.mon) programs and games.",
+  "version": "0.2.1",
   "publisher": "monsoon-lang",
   "icon": "images/icon.png",
   "license": "MIT",
@@ -14,6 +14,12 @@
   "engines": {
     "vscode": "^1.85.0"
   },
+  "keywords": [
+    "monsoon",
+    "games",
+    "beginners",
+    "education"
+  ],
   "categories": [
     "Programming Languages"
   ],
